@@ -20,11 +20,18 @@ namespace ArcMapAI
 {
     internal sealed class MapToolExecutor
     {
+        private static readonly string[] CategoricalPalette =
+        {
+            "#1B9E77", "#D95F02", "#7570B3", "#E7298A",
+            "#66A61E", "#E6AB02", "#A6761D", "#666666"
+        };
+
         public object Execute(string tool, IDictionary<string, object> args)
         {
-            IMxDocument document = RequireDocument();
+            IMxDocument document = tool == "get_cartography_guidelines" ? null : RequireDocument();
             switch (tool)
             {
+                case "get_cartography_guidelines": return CartographyGuidelines.Snapshot();
                 case "get_map_info": return GetMapInfo(document);
                 case "list_layers": return ListLayers(document);
                 case "get_layer_fields": return GetLayerFields(document, Required(args, "layer"));
@@ -223,7 +230,7 @@ namespace ArcMapAI
             if (colors.Count == 0)
             {
                 if (String.IsNullOrEmpty(rampName))
-                    rampName = "blue-red";
+                    rampName = "viridis";
                 colors = NamedColorRamp(rampName);
             }
             else
@@ -396,7 +403,7 @@ namespace ArcMapAI
             if (colors.Count == 0)
             {
                 if (String.IsNullOrEmpty(rampName))
-                    rampName = "spectral";
+                    rampName = "viridis";
                 colors = NamedColorRamp(rampName);
             }
             else
@@ -493,6 +500,7 @@ namespace ArcMapAI
                 { "class_count", actualClasses },
                 { "color_ramp", rampName },
                 { "classes", classInfo },
+                { "guideline_note", actualClasses > 7 ? "分级超过 7 级，建议合并到 3-7 级以提高可读性。" : (actualClasses < 3 ? "当前只有不到 3 个有效分级，建议检查字段分布或合并类别。" : "") },
                 { "source_data_modified", false }
             };
         }
@@ -553,8 +561,10 @@ namespace ArcMapAI
             renderer.FieldCount = 1;
             renderer.set_Field(0, field.Name);
             List<string> customColors = CustomColors(args);
+            if (customColors.Count == 1 || customColors.Count > 8)
+                throw new ArgumentException("自定义分类颜色需要 2-8 个。");
+            string schemeName = customColors.Count > 0 ? "custom" : "Dark2";
             List<IColor> palette = new List<IColor>();
-            IEnumColors enumColors = null;
             if (customColors.Count > 0)
             {
                 foreach (string color in customColors)
@@ -562,24 +572,8 @@ namespace ArcMapAI
             }
             else
             {
-                IRandomColorRamp random = new RandomColorRampClass();
-                random.MinSaturation = 35;
-                random.MaxSaturation = 70;
-                random.MinValue = 70;
-                random.MaxValue = 100;
-                random.StartHue = 0;
-                random.EndHue = 360;
-                random.UseSeed = true;
-                random.Seed = 43;
-                random.Size = values.Count;
-                bool created;
-                random.CreateRamp(out created);
-                if (!created)
-                    throw new InvalidOperationException("生成唯一值配色失败。");
-                enumColors = random.Colors;
-                if (enumColors == null)
-                    throw new InvalidOperationException("唯一值渲染器没有生成颜色。");
-                enumColors.Reset();
+                foreach (string color in CategoricalPalette)
+                    palette.Add(ParseColor(color));
             }
 
             IColor outline = ParseColor(JsonUtil.String(args, "outline_color", "#FFFFFF"));
@@ -587,9 +581,7 @@ namespace ArcMapAI
             double markerSize = Number(args, "marker_size", 6.0, 2.0, 50.0, "marker_size");
             for (int i = 0; i < values.Count; i++)
             {
-                IColor color = palette.Count > 0 ? palette[i % palette.Count] : enumColors.Next();
-                if (color == null)
-                    color = ParseColor("#999999");
+                IColor color = palette[i % palette.Count];
                 string symbolType;
                 ISymbol symbol = CreateFeatureSymbol(featureLayer.FeatureClass.ShapeType, color, outline, lineWidth, markerSize, out symbolType);
                 renderer.AddValue(values[i], "", symbol);
@@ -609,6 +601,8 @@ namespace ArcMapAI
                 { "field", field.Name },
                 { "category_count", values.Count },
                 { "categories", values },
+                { "color_scheme", schemeName },
+                { "guideline_note", values.Count > 8 ? "分类超过 8 个时颜色会重复；建议合并小类或改用分级配色。" : "" },
                 { "source_data_modified", false }
             };
         }
@@ -787,10 +781,16 @@ namespace ArcMapAI
                     return new List<string> { "#FFF7BC", "#F03B20" };
                 case "cool":
                     return new List<string> { "#EDF8B1", "#2C7FB8" };
+                case "blues":
+                    return new List<string> { "#F7FBFF", "#C6DBEF", "#6BAED6", "#2171B5", "#08306B" };
+                case "yl-or-rd":
+                    return new List<string> { "#FFFFCC", "#FFEDA0", "#FEB24C", "#F03B20", "#BD0026" };
+                case "brbg":
+                    return new List<string> { "#A6611A", "#DFC27D", "#F5F5F5", "#80CDC1", "#018571" };
                 case "grayscale":
                     return new List<string> { "#000000", "#FFFFFF" };
                 default:
-                    throw new ArgumentException("未知色带: " + name + "。可用 blue-red、spectral、terrain、viridis、warm、cool、grayscale，或传 colors。");
+                    throw new ArgumentException("未知色带: " + name + "。可用 viridis、blues、yl-or-rd、blue-red、brbg、terrain、warm、cool、grayscale、spectral，或传 colors。");
             }
         }
 

@@ -7,6 +7,7 @@ namespace ArcMapAI
         public static List<Dictionary<string, object>> CreateOpenAiTools()
         {
             List<Dictionary<string, object>> tools = new List<Dictionary<string, object>>();
+            tools.Add(Tool("get_cartography_guidelines", "读取内置通用制图准则：设计原则、配色选择、分级、地图要素、标注、栅格显示和导出检查清单。制作或评审地图前使用。", ObjectSchema(new Dictionary<string, object>(), new string[0])));
             tools.Add(Tool("get_map_info", "读取当前 MXD、活动视图、坐标系、范围和图层数量。", ObjectSchema(new Dictionary<string, object>(), new string[0])));
             tools.Add(Tool("list_layers", "列出当前地图全部图层（含图层组），返回可用于后续工具的 path、名称、类型和可见性。", ObjectSchema(new Dictionary<string, object>(), new string[0])));
             tools.Add(Tool("get_layer_fields", "读取矢量图层字段名、别名和类型。", ObjectSchema(new Dictionary<string, object> { { "layer", Parameter("string", "图层名称或 list_layers 返回的 path") } }, new[] { "layer" })));
@@ -17,7 +18,7 @@ namespace ArcMapAI
             tools.Add(Tool("set_raster_symbology", "修改栅格图层的显示色带与拉伸，不修改源数据。单波段黑白结果图改成彩色时应优先调用；先 list_layers 确认栅格图层。", ObjectSchema(new Dictionary<string, object>
             {
                 { "layer", Parameter("string", "栅格图层名称或 path") },
-                { "color_ramp", EnumParameter("内置色带；传 colors 时自定义颜色优先", "blue-red", "spectral", "terrain", "viridis", "warm", "cool", "grayscale") },
+                { "color_ramp", EnumParameter("内置色带；有序数据默认 viridis，发散数据用 blue-red/brbg，高程可用 terrain；传 colors 时自定义颜色优先", "viridis", "blues", "yl-or-rd", "blue-red", "brbg", "terrain", "warm", "cool", "grayscale", "spectral") },
                 { "colors", StringArrayParameter("可选的自定义色带颜色，2-8 个十六进制颜色，如 [\"#2166AC\", \"#B2182B\"]；优先于 color_ramp") },
                 { "stretch_type", EnumParameter("拉伸方式，默认 min-max", "min-max", "std-dev", "histogram", "none") },
                 { "band_index", Parameter("integer", "用于渲染的波段索引，从 0 开始，默认 0") },
@@ -39,13 +40,13 @@ namespace ArcMapAI
                 { "field", Parameter("string", "数值字段名，例如 AREA、POPULATION") },
                 { "class_count", Parameter("integer", "分级数，2-10，默认 5") },
                 { "method", EnumParameter("分级方法，默认 quantile 分位数", "quantile", "equal-interval") },
-                { "color_ramp", EnumParameter("内置色带；传 colors 时自定义颜色优先", "spectral", "blue-red", "terrain", "viridis", "warm", "cool", "grayscale") },
+                { "color_ramp", EnumParameter("内置色带；有序数值默认 viridis，发散数据用 blue-red/brbg；传 colors 时自定义颜色优先", "viridis", "blues", "yl-or-rd", "blue-red", "brbg", "terrain", "warm", "cool", "grayscale", "spectral") },
                 { "colors", StringArrayParameter("可选的自定义分级色带，2-8 个十六进制颜色") },
                 { "outline_color", Parameter("string", "面描边色，十六进制，默认 #FFFFFF") },
                 { "line_width", Parameter("number", "线宽或描边宽度，0.1-20，默认 0.6") },
                 { "marker_size", Parameter("number", "点时点大小，2-50，默认 6") }
             }, new[] { "layer", "field" })));
-            tools.Add(Tool("set_unique_value_colors", "按分类字段制作唯一值配色专题图，每个唯一值自动分配不同颜色。分类数超过 64 时会拒绝。", ObjectSchema(new Dictionary<string, object>
+            tools.Add(Tool("set_unique_value_colors", "按分类字段制作唯一值配色专题图，每个唯一值自动分配 Dark2 定性色带颜色。分类数超过 8 时会重复颜色并给出提示。", ObjectSchema(new Dictionary<string, object>
             {
                 { "layer", Parameter("string", "矢量图层名称或 path") },
                 { "field", Parameter("string", "分类字段名，例如 NAME、TYPE") },

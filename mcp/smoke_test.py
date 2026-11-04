@@ -18,7 +18,7 @@ async def main() -> None:
             response = await session.list_tools()
             names = [tool.name for tool in response.tools]
             expected = {
-                "get_map_info", "list_layers", "get_layer_fields", "zoom_to_layer",
+                "get_cartography_guidelines", "get_map_info", "list_layers", "get_layer_fields", "zoom_to_layer",
                 "zoom_to_full_extent", "zoom_to_selection", "set_layer_visibility",
                 "set_raster_symbology", "set_vector_symbology", "set_layer_labels",
                 "set_graduated_colors", "set_unique_value_colors",
@@ -28,8 +28,8 @@ async def main() -> None:
             missing = sorted(expected - set(names))
             if missing:
                 raise AssertionError(f"缺少 MCP 工具: {missing}")
-            if len(names) != 17:
-                raise AssertionError(f"MCP 工具数量应为 17，实际 {len(names)}")
+            if len(names) != 18:
+                raise AssertionError(f"MCP 工具数量应为 18，实际 {len(names)}")
             print(json.dumps({"protocol": "ok", "tool_count": len(names), "tools": names}, ensure_ascii=False))
 
 

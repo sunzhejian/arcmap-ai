@@ -67,6 +67,12 @@ def _execute(tool: str, arguments: dict[str, Any] | None = None) -> Any:
 
 
 @mcp.tool()
+def get_cartography_guidelines() -> dict[str, Any]:
+    """读取内置通用制图准则。制作地图、选择配色或评审成图前使用，包含设计原则、配色/分级、地图要素、标注、栅格与导出检查清单。"""
+    return _execute("get_cartography_guidelines")
+
+
+@mcp.tool()
 def get_map_info() -> dict[str, Any]:
     """读取当前 ArcMap 文档、活动视图、坐标系、范围和图层数量。操作地图前优先调用。"""
     return _execute("get_map_info")
@@ -111,7 +117,7 @@ def set_layer_visibility(layer: str, visible: bool) -> dict[str, Any]:
 @mcp.tool()
 def set_raster_symbology(
     layer: str,
-    color_ramp: str = "terrain",
+    color_ramp: str = "viridis",
     colors: list[str] | None = None,
     stretch_type: str = "min-max",
     band_index: int = 0,
@@ -119,11 +125,11 @@ def set_raster_symbology(
 ) -> dict[str, Any]:
     """修改栅格图层的显示色带与拉伸，不修改源数据。把黑白单波段结果图改为彩色时优先使用。
 
-    color_ramp 可选 blue-red、spectral、terrain、viridis、warm、cool、grayscale；
+    color_ramp 可选 viridis、blues、yl-or-rd、blue-red、brbg、terrain、warm、cool、grayscale、spectral；
     colors 可传 2-8 个十六进制颜色来自定义色带，优先于 color_ramp；
     stretch_type 可选 min-max、std-dev、histogram、none。
     """
-    valid_ramps = {"blue-red", "spectral", "terrain", "viridis", "warm", "cool", "grayscale"}
+    valid_ramps = {"viridis", "blues", "yl-or-rd", "blue-red", "brbg", "terrain", "warm", "cool", "grayscale", "spectral"}
     if not colors and color_ramp not in valid_ramps:
         raise ValueError(f"color_ramp 必须为 {sorted(valid_ramps)} 之一；如使用 colors 可忽略")
     if colors is not None and not 2 <= len(colors) <= 8:
@@ -174,7 +180,7 @@ def set_graduated_colors(
     field: str,
     class_count: int = 5,
     method: str = "quantile",
-    color_ramp: str = "spectral",
+    color_ramp: str = "viridis",
     colors: list[str] | None = None,
     outline_color: str = "#FFFFFF",
     line_width: float = 0.6,
@@ -183,14 +189,14 @@ def set_graduated_colors(
     """按数值字段做分级配色专题图。先用 get_layer_fields 确认数值字段；不修改源数据。
 
     method 可选 quantile（分位数）或 equal-interval（等间距）；
-    color_ramp 可选 spectral、blue-red、terrain、viridis、warm、cool、grayscale；
+    color_ramp 可选 viridis、blues、yl-or-rd、blue-red、brbg、terrain、warm、cool、grayscale、spectral；
     colors 可传 2-8 个十六进制颜色来自定义分级色带。
     """
     if not 2 <= class_count <= 10:
         raise ValueError("class_count 必须在 2-10 之间")
     if method not in {"quantile", "equal-interval"}:
         raise ValueError("method 必须为 quantile 或 equal-interval")
-    valid_ramps = {"spectral", "blue-red", "terrain", "viridis", "warm", "cool", "grayscale"}
+    valid_ramps = {"viridis", "blues", "yl-or-rd", "blue-red", "brbg", "terrain", "warm", "cool", "grayscale", "spectral"}
     if not colors and color_ramp not in valid_ramps:
         raise ValueError(f"color_ramp 必须为 {sorted(valid_ramps)} 之一")
     if colors is not None and not 2 <= len(colors) <= 8:
@@ -217,7 +223,7 @@ def set_unique_value_colors(
     line_width: float = 0.5,
     marker_size: float = 6.0,
 ) -> dict[str, Any]:
-    """按分类字段为每个唯一值自动分配颜色，制作唯一值专题图；不修改源数据。"""
+    """按分类字段为每个唯一值自动分配 Dark2 定性色带颜色，制作唯一值专题图；不修改源数据。"""
     if colors is not None and not 2 <= len(colors) <= 8:
         raise ValueError("colors 需要 2-8 个十六进制颜色")
     return _execute("set_unique_value_colors", {

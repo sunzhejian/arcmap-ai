@@ -82,7 +82,7 @@ namespace ArcMapAI
                 "显示或隐藏我指定的图层，不删除图层和数据；图层不明确时先列出图层让我选择。",
                 "隐藏 显示 可见 visibility"),
             new QuickCommand("raster-symbology", "Z", "制图", "栅格配色",
-                "把当前显示的黑白栅格改成彩色。先列出图层确认目标栅格；如果只有一个可见栅格就直接处理，否则先问我。调用 set_raster_symbology，优先 terrain 或 spectral 色带，不修改源数据。",
+                "把当前显示的黑白栅格改成彩色。先列出图层确认目标栅格；如果只有一个可见栅格就直接处理，否则先问我。调用 set_raster_symbology，并按内置制图准则选色带：未知连续数据默认 viridis，有明确中点的数据用 blue-red，高程用 terrain，不要默认 spectral；不修改源数据。",
                 "黑白 彩色 色带 渲染 raster 配色 拉伸"),
             new QuickCommand("vector-symbology", "S", "制图", "矢量配色",
                 "修改指定矢量图层的显示符号。先读取几何类型和现有图层，向我确认颜色或使用清晰的默认配色，再调用 set_vector_symbology；不修改源数据。",
