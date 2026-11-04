@@ -7,7 +7,7 @@ namespace ArcMapAI
 {
     internal sealed class QuickCommandSuggestionPopup : UserControl
     {
-        private const int MaximumVisibleRows = 6;
+        private const int MaximumVisibleRows = 5;
         private const int RowHeight = 48;
         private readonly ListBox _list = new ListBox();
         private readonly Label _heading = new Label();
@@ -38,7 +38,7 @@ namespace ArcMapAI
             _heading.Height = 21;
             header.Controls.Add(_heading);
             _hint.AutoSize = true;
-            _hint.Text = "继续输入可筛选";
+            _hint.Text = "↑↓ 或点击选择";
             _hint.ForeColor = Color.FromArgb(121, 136, 153);
             _hint.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             _hint.Location = new Point(280, 10);
