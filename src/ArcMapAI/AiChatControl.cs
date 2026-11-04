@@ -16,6 +16,9 @@ namespace ArcMapAI
         private readonly LlmAgent _agent = new LlmAgent();
         private readonly ComboBox _modelSelector = new ComboBox();
         private readonly QuickCommandSuggestionPopup _commandPopup = new QuickCommandSuggestionPopup();
+        private readonly QuickCommandUsage _commandUsage = QuickCommandUsage.Load();
+        private readonly Button _sortModeButton = new Button();
+        private QuickCommand _pendingCommand;
         private bool _loadingModels;
         private bool _settingInput;
         private CancellationTokenSource _cancellation;
@@ -29,7 +32,7 @@ namespace ArcMapAI
             SuspendLayout();
             BuildUi();
             ResumeLayout(true);
-            AppendMessage("ArcMap AI", "先选择模型，再输入 /ai。指令会直接出现在输入框上方，可用 ↑↓ 选择、Enter 填入，也可以直接点击。\n\n快捷指令只负责填入输入框，不会自动消耗 Token；确认后再按 Ctrl+Enter 发送。", Color.FromArgb(35, 46, 62));
+            AppendMessage("ArcMap AI", "先选择模型，再输入 /ai。指令会直接出现在输入框上方，常用指令会按实际使用次数自动前置。\n\n↑↓ 选择、Enter 填入，也可以直接点击；快捷指令只负责填入输入框，不会自动消耗 Token。", Color.FromArgb(35, 46, 62));
         }
 
         private void BuildUi()
@@ -108,11 +111,12 @@ namespace ArcMapAI
             TableLayoutPanel commandBar = new TableLayoutPanel();
             commandBar.Dock = DockStyle.Fill;
             commandBar.BackColor = Color.FromArgb(239, 244, 250);
-            commandBar.ColumnCount = 2;
+            commandBar.ColumnCount = 3;
             commandBar.RowCount = 1;
             commandBar.Padding = new Padding(8, 3, 8, 3);
             commandBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 94));
             commandBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            commandBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
             Button commandSet = new Button
             {
                 Text = "指令集 /ai",
@@ -134,6 +138,15 @@ namespace ArcMapAI
                 AutoEllipsis = true
             };
             commandBar.Controls.Add(commandHint, 1, 0);
+            _sortModeButton.Dock = DockStyle.Fill;
+            _sortModeButton.FlatStyle = FlatStyle.Flat;
+            _sortModeButton.BackColor = Color.White;
+            _sortModeButton.ForeColor = Color.FromArgb(38, 82, 137);
+            _sortModeButton.Margin = new Padding(7, 0, 0, 0);
+            _sortModeButton.FlatAppearance.BorderColor = Color.FromArgb(190, 207, 227);
+            _sortModeButton.Click += delegate { ToggleCommandSortMode(); };
+            commandBar.Controls.Add(_sortModeButton, 2, 0);
+            UpdateSortModeButton();
             root.Controls.Add(commandBar, 0, 2);
 
             _history.Dock = DockStyle.Fill;
@@ -199,11 +212,14 @@ namespace ArcMapAI
                 HideCommandSuggestions();
                 return;
             }
-            int height = _commandPopup.HeightForCount(matches.Count);
+            List<QuickCommand> ordered = _commandUsage.Sort(matches);
+            int height = _commandPopup.HeightForCount(ordered.Count);
             int inputTop = PointToClient(_input.PointToScreen(Point.Empty)).Y;
             int top = Math.Max(4, inputTop - height - 6);
             int width = Math.Max(220, ClientSize.Width - 16);
-            _commandPopup.SetCommands(matches, String.IsNullOrWhiteSpace(headingQuery) ? query : headingQuery);
+            _commandPopup.SetCommands(ordered,
+                String.IsNullOrWhiteSpace(headingQuery) ? query : headingQuery,
+                _commandUsage.GetCounts(ordered));
             _commandPopup.SetBounds(8, top, width, height);
             _commandPopup.Visible = true;
             _commandPopup.BringToFront();
@@ -231,6 +247,13 @@ namespace ArcMapAI
                 HideCommandSuggestions();
                 return;
             }
+            if (String.IsNullOrWhiteSpace(_input.Text))
+                _pendingCommand = null;
+            RefreshCommandSuggestionsFromInput();
+        }
+
+        private void RefreshCommandSuggestionsFromInput()
+        {
             string text = _input.Text.TrimStart();
             if (!text.StartsWith("/", StringComparison.Ordinal))
             {
@@ -246,6 +269,30 @@ namespace ArcMapAI
             else
                 query = suffix;
             ShowCommandSuggestions(query, null);
+        }
+
+        private void ToggleCommandSortMode()
+        {
+            bool sortByInitial = !_commandUsage.IsInitialSort;
+            bool wasVisible = _commandPopup.Visible;
+            _commandUsage.ToggleSortMode();
+            UpdateSortModeButton();
+            if (wasVisible)
+            {
+                _input.Focus();
+                if (_input.Text.TrimStart().StartsWith("/", StringComparison.Ordinal))
+                    RefreshCommandSuggestionsFromInput();
+                else
+                    ShowAllCommandSuggestions();
+            }
+            _status.Text = sortByInitial
+                ? "指令集已切换为 A-Z 首字母排序"
+                : "指令集已切换为使用次数排序";
+        }
+
+        private void UpdateSortModeButton()
+        {
+            _sortModeButton.Text = _commandUsage.IsInitialSort ? "排序：A-Z" : "排序：高频";
         }
 
         private void InputLeave(object sender, EventArgs e)
@@ -270,6 +317,7 @@ namespace ArcMapAI
         {
             if (command == null)
                 return;
+            _pendingCommand = command;
             _settingInput = true;
             try
             {
@@ -392,6 +440,11 @@ namespace ArcMapAI
             {
                 OpenSettings(false);
                 if (String.IsNullOrEmpty(LlmSettings.Load().GetApiKey())) return;
+            }
+            if (_pendingCommand != null)
+            {
+                _commandUsage.RecordUse(_pendingCommand.Id);
+                _pendingCommand = null;
             }
             _input.Clear();
             AppendMessage("你", text, Color.FromArgb(24, 87, 164));

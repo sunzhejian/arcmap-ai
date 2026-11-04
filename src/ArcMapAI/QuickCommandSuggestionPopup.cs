@@ -16,6 +16,7 @@ namespace ArcMapAI
         private readonly Font _titleFont = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
         private readonly Font _detailFont = new Font("Microsoft YaHei UI", 7.8F);
         private readonly Font _badgeFont = new Font("Microsoft YaHei UI", 7.8F, FontStyle.Bold);
+        private IDictionary<string, int> _useCounts = new Dictionary<string, int>();
 
         public event Action<QuickCommand> CommandChosen;
 
@@ -89,8 +90,9 @@ namespace ArcMapAI
             return 34 + rows * RowHeight + 27 + 2;
         }
 
-        public void SetCommands(IList<QuickCommand> commands, string query)
+        public void SetCommands(IList<QuickCommand> commands, string query, IDictionary<string, int> useCounts)
         {
+            _useCounts = useCounts ?? new Dictionary<string, int>();
             _list.BeginUpdate();
             try
             {
@@ -166,7 +168,12 @@ namespace ArcMapAI
             TextRenderer.DrawText(e.Graphics, command.Title, _titleFont, titleBounds,
                 Color.FromArgb(34, 48, 66), TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
 
-            string detail = command.Prompt.Length > 45 ? command.Prompt.Substring(0, 45) + "..." : command.Prompt;
+            string detail = command.Prompt;
+            int useCount;
+            if (_useCounts.TryGetValue(command.Id, out useCount) && useCount > 0)
+                detail = "已用 " + useCount + " 次 · " + detail;
+            if (detail.Length > 48)
+                detail = detail.Substring(0, 48) + "...";
             Rectangle detailBounds = new Rectangle(e.Bounds.Left + 10, e.Bounds.Top + 25, e.Bounds.Width - 20, 17);
             TextRenderer.DrawText(e.Graphics, detail, _detailFont, detailBounds,
                 Color.FromArgb(116, 128, 141), TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
