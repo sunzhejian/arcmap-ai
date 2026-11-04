@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ESRI.Configuration xmlns="http://schemas.esri.com/Desktop/AddIns" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Name>ArcMap AI</Name>
+  <AddInID>{8E71146D-22AF-4A2E-98D8-8916F5D35F9A}</AddInID>
+  <Description>ArcMap 内嵌 AI 助手与本地 MCP 执行桥。</Description>
+  <Version>0.4.0</Version>
+  <Author>Sun Zhejian</Author>
+  <Company>ArcMap AI</Company>
+  <Date>2026-11-04</Date>
+  <Targets>
+    <Target name="Desktop" version="10.8" />
+  </Targets>
+  <AddIn language="CLR" library="ArcMapAI.dll" namespace="ArcMapAI">
+    <ArcMap>
+      <Commands>
+        <Button id="ArcMapAI_OpenAiPanelButton" class="OpenAiPanelButton" caption="ArcMap AI" category="ArcMap AI" tip="打开 ArcMap AI 助手" message="打开或关闭 ArcMap AI 对话面板" />
+      </Commands>
+      <Toolbars>
+        <Toolbar id="ArcMapAI_Toolbar" caption="ArcMap AI" showInitially="true">
+          <Items>
+            <Button refID="ArcMapAI_OpenAiPanelButton" />
+          </Items>
+        </Toolbar>
+      </Toolbars>
+      <Extensions>
+        <Extension id="ArcMapAI_AiBridgeExtension" class="AiBridgeExtension" productName="ArcMap AI Bridge" description="ArcMap AI 本地 MCP 桥" autoLoad="false" showInExtensionDialog="false" />
+      </Extensions>
+      <DockableWindows>
+        <DockableWindow id="ArcMapAI_AiDockableWindow" class="AiDockableWindow" caption="ArcMap AI">
+          <InitialPlacement height="560" width="390" state="pinned" position="right" />
+        </DockableWindow>
+      </DockableWindows>
+    </ArcMap>
+  </AddIn>
+</ESRI.Configuration>

@@ -1,0 +1,136 @@
+# ArcMap AI
+
+在 ArcMap 10.8 中直接操作地图的 AI 助手：ArcMap 内嵌对话面板 + 本地 MCP 服务，共用同一套 ArcObjects 地图执行器。模型接口采用 OpenAI Chat Completions 兼容格式，可接入任意兼容服务。
+
+> 本项目不附带 ArcGIS、ArcObjects 或任何 Esri 授权文件。使用前需自行安装并授权 ArcGIS Desktop。
+
+## 功能
+
+- **ArcMap 内嵌 AI 面板**：读取地图、图层和字段，执行真实 GIS 操作。
+- **多模型配置**：保存、切换、编辑和删除多个 OpenAI 兼容模型；支持完整 URL、自定义模型 ID 与可选 `temperature`。
+- **指令集**：在输入框输入 `/ai` 后按 Enter，或按 `Ctrl+/`，打开可搜索的 GIS 指令面板。选中指令只会填入输入框，不会自动调用模型。
+- **本地 MCP 服务**：支持 MCP 客户端通过 stdio 调用同一套地图工具。
+- **按需启动**：只有打开 AI 面板时才监听本地端口；关闭面板即停止桥并清理连接状态。
+- **本地安全边界**：桥仅监听 `127.0.0.1`，使用随机令牌校验请求；API Key 通过 Windows DPAPI 按当前用户加密。
+
+## 已实现的地图工具
+
+| 工具 | 作用 |
+| --- | --- |
+| `get_map_info` | 文档、活动视图、坐标系、范围、图层数量 |
+| `list_layers` | 图层树、类型、可见性和稳定 path |
+| `get_layer_fields` | 字段名、别名和类型 |
+| `zoom_to_layer` | 缩放到指定图层 |
+| `zoom_to_full_extent` | 缩放到全图 |
+| `zoom_to_selection` | 缩放到选择集 |
+| `set_layer_visibility` | 显示或隐藏图层 |
+| `select_features` | 按 SQL 条件新建、追加或减选 |
+| `clear_selection` | 清除单图层或全图选择 |
+| `add_feature_layer` | 添加 Shapefile、文件 GDB 要素类或常见栅格 |
+| `remove_layer` | 从当前文档移除图层，不删除源数据 |
+| `export_map` | 导出 PNG、JPEG 或 PDF，禁止覆盖已有文件 |
+
+## 架构
+
+```mermaid
+flowchart LR
+    UI[ArcMap AI 面板] --> Agent[对话与工具调用]
+    Agent --> LLM[OpenAI 兼容模型]
+    Agent --> Executor[ArcObjects 执行器]
+    MCP[MCP 客户端] --> Server[FastMCP server.py]
+    Server --> Bridge[本地 HTTP 桥]
+    Bridge --> Executor
+    Executor --> ArcMap[ArcMap 当前文档]
+```
+
+面板与 MCP 不各自复制业务逻辑，都进入 `MapToolExecutor`，并在 ArcMap UI 线程执行 ArcObjects 调用。桥的连接信息在面板启动后写入 `%LOCALAPPDATA%\ArcMapAI\bridge.json`，MCP 服务读取端口和令牌后访问 `127.0.0.1`。
+
+## 环境要求
+
+- Windows 10/11
+- ArcGIS Desktop / ArcMap 10.8.x（32 位进程）及有效许可
+- .NET Framework 4.8 与 .NET Framework 4.x MSBuild
+- Python 3.10+（仅运行 MCP 服务时需要）
+
+项目默认引用：
+
+- ArcGIS Desktop 安装目录：`E:\ArcGIS\Desktop10.8\`
+- ArcObjects PIA：GAC 中 `10.9.0.0` 版本
+
+不同机器的安装路径和 PIA 版本可能不同。修改 `src/ArcMapAI/ArcMapAI.csproj` 顶部的 `ArcGisDesktopDir`、`ArcObjectsGacRoot`、`ArcObjectsVersion`，或通过 MSBuild 参数覆盖；`build.py` 顶部的校验路径也需同步。
+
+## 构建与安装
+
+```powershell
+python build.py
+```
+
+成功后生成：
+
+```text
+dist/ArcMapAI.esriAddIn
+```
+
+关闭 ArcMap，然后双击该文件安装，或使用 ArcGIS Add-In Manager 安装。重新启动 ArcMap 后，在工具栏打开 **ArcMap AI** 面板。已安装插件位于当前用户的 ArcGIS Add-Ins 目录中。
+
+## 配置模型
+
+1. 打开 ArcMap AI 面板。
+2. 点击“设置”或“添加模型”。
+3. 填写请求地址，例如 `https://api.example.com/v1`。
+4. 若服务地址不是以 `/chat/completions` 结尾，保持“使用完整 URL”未勾选，程序会自动补全；若已填写完整端点则勾选。
+5. 填写模型 ID、展示名称和 API Key。
+6. 仅当接口明确支持 `temperature` 时勾选“发送 temperature”，默认不发送。
+
+API Key 只保存在本机 `%APPDATA%\ArcMapAI\settings.json`，以 Windows DPAPI 当前用户范围加密。仓库和日志中不会写入明文 Key。
+
+## 使用 MCP 服务
+
+```powershell
+python -m venv mcp/.venv
+mcp\.venv\Scripts\python.exe -m pip install -r mcp/requirements.txt
+```
+
+MCP 客户端配置示例（把路径替换为本机绝对路径）：
+
+```json
+{
+  "mcpServers": {
+    "arcmap-ai": {
+      "command": "C:\\path\\to\\mcp\\.venv\\Scripts\\python.exe",
+      "args": ["C:\\path\\to\\mcp\\server.py"],
+      "env": {
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}
+```
+
+先在 ArcMap 中打开一次 AI 面板，使本地桥启动，再让 MCP 客户端连接。关闭面板后桥会停止，MCP 调用会提示找不到桥。
+
+## 测试
+
+```powershell
+cd mcp
+.venv\Scripts\python.exe smoke_test.py
+.venv\Scripts\python.exe integration_test.py
+.venv\Scripts\python.exe live_test.py
+```
+
+- `smoke_test.py`：MCP stdio 协议与工具发现。
+- `integration_test.py`：MCP 到模拟 HTTP 桥的集成测试，不启动 ArcMap。
+- `live_test.py`：真实 ArcMap 测试。会修改当前内存中的地图；当文档已有图层时会跳过修改。建议在空白 MXD 中运行。
+
+测试数据由 `mcp/test_data/create_test_data.py` 使用 `pyshp` 生成，源码仓库不包含生成后的 Shapefile。
+
+## 使用边界
+
+- AI 生成的操作必须先读取地图状态，再调用工具；失败时不会伪造“已完成”。
+- 导出不会覆盖已有文件；移除图层只影响当前 MXD，不删除磁盘数据。
+- 当前版本聚焦单机、当前 ArcMap 会话；不支持远程暴露 MCP、批量后台任务或多用户并发。
+- 目前真实验证覆盖 Shapefile 点图层的添加、选择、缩放、字段读取、显隐、导出和移除；文件 GDB、栅格及 JPEG/PDF 导出仍建议先在副本 MXD 中验证。
+
+## 许可证
+
+仓库尚未声明开源许可证。未经作者许可，请勿将代码用于再分发或商业发布。

@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import urllib.error
+import urllib.request
+from typing import Any
+
+from mcp.server.fastmcp import FastMCP
+
+mcp = FastMCP("arcmap-ai")
+REQUEST_TIMEOUT_SECONDS = 180
+
+
+def _state_path() -> pathlib.Path:
+    if os.name == "nt":
+        root = pathlib.Path(os.environ.get("LOCALAPPDATA", str(pathlib.Path.home() / "AppData" / "Local")))
+    else:
+        root = pathlib.Path(os.environ.get("XDG_STATE_HOME", str(pathlib.Path.home() / ".local" / "state")))
+    return root / "ArcMapAI" / "bridge.json"
+
+
+def _state() -> dict[str, Any]:
+    path = _state_path()
+    if not path.exists():
+        raise RuntimeError("未检测到 ArcMap AI 桥。请启动 ArcMap，确认插件已加载并打开一张地图。")
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except Exception as exc:
+        raise RuntimeError(f"无法读取 ArcMap AI 桥状态 {path}: {exc}") from exc
+
+
+def _request(method: str, route: str, payload: dict[str, Any] | None = None) -> Any:
+    state = _state()
+    host = state.get("host", "127.0.0.1")
+    port = state["port"]
+    token = state["token"]
+    body = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(
+        f"http://{host}:{port}/{route.lstrip('/')}",
+        data=body,
+        method=method,
+        headers={
+            "X-ArcMapAI-Token": token,
+            "Content-Type": "application/json; charset=utf-8",
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"ArcMap AI 桥 HTTP {exc.code}: {detail}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"无法连接 ArcMap AI 桥；请确认对应 ArcMap 进程仍在运行: {exc.reason}") from exc
+    except TimeoutError as exc:
+        raise RuntimeError("ArcMap 工具执行超时，请检查 ArcMap 是否显示模态对话框或正忙。") from exc
+    if not data.get("ok"):
+        raise RuntimeError(str(data.get("error", "ArcMap 工具执行失败。")))
+    return data.get("result", data)
+
+
+def _execute(tool: str, arguments: dict[str, Any] | None = None) -> Any:
+    return _request("POST", "v1/execute", {"tool": tool, "arguments": arguments or {}})
+
+
+@mcp.tool()
+def get_map_info() -> dict[str, Any]:
+    """读取当前 ArcMap 文档、活动视图、坐标系、范围和图层数量。操作地图前优先调用。"""
+    return _execute("get_map_info")
+
+
+@mcp.tool()
+def list_layers() -> dict[str, Any]:
+    """列出当前地图全部图层（含图层组），返回 path、名称、类型、可见性；后续工具优先用 path 定位。"""
+    return _execute("list_layers")
+
+
+@mcp.tool()
+def get_layer_fields(layer: str) -> dict[str, Any]:
+    """读取矢量图层字段名、别名和类型。layer 为图层名称或 list_layers 返回的 path。"""
+    return _execute("get_layer_fields", {"layer": layer})
+
+
+@mcp.tool()
+def zoom_to_layer(layer: str) -> dict[str, Any]:
+    """缩放当前视图到指定图层完整范围。layer 为图层名称或 path。"""
+    return _execute("zoom_to_layer", {"layer": layer})
+
+
+@mcp.tool()
+def zoom_to_full_extent() -> dict[str, Any]:
+    """缩放当前视图到地图全图范围。"""
+    return _execute("zoom_to_full_extent")
+
+
+@mcp.tool()
+def zoom_to_selection() -> dict[str, Any]:
+    """缩放到当前选中要素；无选中要素时返回明确错误。"""
+    return _execute("zoom_to_selection")
+
+
+@mcp.tool()
+def set_layer_visibility(layer: str, visible: bool) -> dict[str, Any]:
+    """设置图层显示或隐藏，不删除数据。layer 为图层名称或 path。"""
+    return _execute("set_layer_visibility", {"layer": layer, "visible": visible})
+
+
+@mcp.tool()
+def select_features(layer: str, where_clause: str = "", selection_method: str = "new") -> dict[str, Any]:
+    """按 ArcObjects SQL where 子句选择矢量要素。空条件选择全部；selection_method 可选 new/add/subtract。"""
+    if selection_method not in {"new", "add", "subtract"}:
+        raise ValueError("selection_method 必须为 new、add 或 subtract")
+    return _execute("select_features", {
+        "layer": layer,
+        "where_clause": where_clause,
+        "selection_method": selection_method,
+    })
+
+
+@mcp.tool()
+def clear_selection(layer: str = "") -> dict[str, Any]:
+    """清除指定图层选择集；layer 为空时清除整个地图的选择集。"""
+    return _execute("clear_selection", {"layer": layer})
+
+
+@mcp.tool()
+def add_feature_layer(data_path: str, layer_name: str = "") -> dict[str, Any]:
+    """添加本地 Shapefile、文件 GDB 要素类或 tif/img/jp2/dem 栅格到当前地图，不修改源数据。"""
+    return _execute("add_feature_layer", {"data_path": data_path, "layer_name": layer_name})
+
+
+@mcp.tool()
+def remove_layer(layer: str) -> dict[str, Any]:
+    """从当前 MXD 移除图层，不删除磁盘数据。仅在用户明确要求移除时调用。"""
+    return _execute("remove_layer", {"layer": layer})
+
+
+@mcp.tool()
+def export_map(output_path: str, format: str = "png", dpi: int = 300) -> dict[str, Any]:
+    """将当前活动视图导出为 png/jpeg/pdf；dpi 为 72-600；目标文件必须不存在以防覆盖。"""
+    if format not in {"png", "jpeg", "pdf"}:
+        raise ValueError("format 必须为 png、jpeg 或 pdf")
+    if not 72 <= dpi <= 600:
+        raise ValueError("dpi 必须在 72-600 之间")
+    return _execute("export_map", {"output_path": output_path, "format": format, "dpi": dpi})
+
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")

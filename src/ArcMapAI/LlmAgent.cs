@@ -1,0 +1,142 @@
+using System;
+using System.Collections.Generic;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ArcMapAI
+{
+    internal sealed class LlmAgent
+    {
+        private readonly List<Dictionary<string, object>> _messages = new List<Dictionary<string, object>>();
+        private readonly HttpClient _http = new HttpClient();
+
+        public LlmAgent()
+        {
+            _http.Timeout = TimeSpan.FromSeconds(150);
+            Reset();
+        }
+
+        public void Reset()
+        {
+            _messages.Clear();
+            _messages.Add(new Dictionary<string, object>
+            {
+                { "role", "system" },
+                { "content", "你是 ArcMap 内的 GIS 助手。需要操作地图时必须调用工具，不得凭空声称完成。先读取地图或图层状态再决策；同名图层使用 path。仅在用户明确要求时才可移除图层，移除图层不等于删除磁盘数据。导出文件不得覆盖。工具失败后如实解释并调整参数，不要伪造结果。最终用简体中文简洁汇报实际执行结果、选择数量或文件路径。" }
+            });
+        }
+
+        public async Task<string> RunAsync(string userText, IProgress<string> progress, CancellationToken cancellationToken)
+        {
+            LlmSettings settings = LlmSettings.Load();
+            string apiKey = settings.GetApiKey();
+            if (String.IsNullOrWhiteSpace(apiKey))
+                throw new InvalidOperationException("尚未配置模型 API Key。请点击面板右上角“设置”。");
+            ModelProfile profile = settings.GetActiveProfile();
+            if (String.IsNullOrWhiteSpace(profile.Model))
+                throw new InvalidOperationException("模型名称不能为空，请打开设置检查。");
+
+            _messages.Add(new Dictionary<string, object> { { "role", "user" }, { "content", userText } });
+            for (int round = 0; round < 8; round++)
+            {
+                progress.Report(round == 0 ? "正在思考…" : "正在根据工具结果继续分析…");
+                Dictionary<string, object> payload = new Dictionary<string, object>
+                {
+                    { "model", profile.Model },
+                    { "messages", _messages },
+                    { "tools", ToolCatalog.CreateOpenAiTools() },
+                    { "tool_choice", "auto" }
+                };
+                if (profile.SendTemperature)
+                    payload["temperature"] = profile.Temperature;
+                Dictionary<string, object> responseObject = await SendAsync(settings, apiKey, payload, cancellationToken);
+                List<object> choices = JsonUtil.List(responseObject, "choices");
+                if (choices.Count == 0)
+                {
+                    Dictionary<string, object> apiError = JsonUtil.Child(responseObject, "error");
+                    string detail = apiError == null ? "" : JsonUtil.String(apiError, "message", JsonUtil.Serialize(apiError));
+                    throw new InvalidOperationException(String.IsNullOrEmpty(detail) ? "模型响应中没有 choices。" : "模型 API 错误: " + detail);
+                }
+                Dictionary<string, object> choice = JsonUtil.AsObject(choices[0]);
+                Dictionary<string, object> message = JsonUtil.Child(choice, "message");
+                if (message == null)
+                    throw new InvalidOperationException("模型响应中没有 message。");
+                List<object> toolCalls = JsonUtil.List(message, "tool_calls");
+                Dictionary<string, object> historyMessage = new Dictionary<string, object>();
+                historyMessage["role"] = "assistant";
+                object content;
+                historyMessage["content"] = message.TryGetValue("content", out content) ? content : null;
+                if (toolCalls.Count > 0)
+                    historyMessage["tool_calls"] = toolCalls;
+                _messages.Add(historyMessage);
+                if (toolCalls.Count == 0)
+                    return JsonUtil.String(message, "content", "模型未返回文本内容。");
+
+                foreach (object callObject in toolCalls)
+                {
+                    Dictionary<string, object> call = JsonUtil.AsObject(callObject);
+                    Dictionary<string, object> function = JsonUtil.Child(call, "function");
+                    string name = function == null ? "" : JsonUtil.String(function, "name", "");
+                    string callId = JsonUtil.String(call, "id", "");
+                    string argumentsJson = function == null ? "{}" : JsonUtil.String(function, "arguments", "{}");
+                    Dictionary<string, object> arguments = null;
+                    string argumentError = null;
+                    try { arguments = JsonUtil.Object(argumentsJson) ?? new Dictionary<string, object>(); }
+                    catch (Exception ex) { argumentError = "工具参数不是有效 JSON 对象: " + ex.Message; }
+                    progress.Report("执行 ArcMap 工具: " + name);
+                    object toolPayload;
+                    if (argumentError != null)
+                    {
+                        toolPayload = new Dictionary<string, object> { { "ok", false }, { "error", argumentError } };
+                    }
+                    else
+                    {
+                        try
+                        {
+                            object result = new MapToolExecutor().Execute(name, arguments);
+                            toolPayload = new Dictionary<string, object> { { "ok", true }, { "result", result } };
+                        }
+                        catch (Exception ex)
+                        {
+                            toolPayload = new Dictionary<string, object> { { "ok", false }, { "error", ex.GetBaseException().Message } };
+                        }
+                    }
+                    _messages.Add(new Dictionary<string, object>
+                    {
+                        { "role", "tool" },
+                        { "tool_call_id", callId },
+                        { "content", JsonUtil.Serialize(toolPayload) }
+                    });
+                }
+            }
+            throw new InvalidOperationException("已达到 8 轮工具调用上限，任务已停止；请缩小任务范围后重试。");
+        }
+
+        private async Task<Dictionary<string, object>> SendAsync(LlmSettings settings, string apiKey, Dictionary<string, object> payload, CancellationToken cancellationToken)
+        {
+            using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, settings.ChatCompletionsEndpoint))
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+                request.Content = new StringContent(JsonUtil.Serialize(payload), Encoding.UTF8, "application/json");
+                using (HttpResponseMessage response = await _http.SendAsync(request, cancellationToken))
+                {
+                    string body = await response.Content.ReadAsStringAsync();
+                    if (!response.IsSuccessStatusCode)
+                        throw new InvalidOperationException("模型 API 返回 " + (int)response.StatusCode + ": " + Truncate(body, 1000));
+                    Dictionary<string, object> parsed = JsonUtil.Object(body);
+                    if (parsed == null)
+                        throw new InvalidOperationException("模型 API 未返回有效 JSON: " + Truncate(body, 500));
+                    return parsed;
+                }
+            }
+        }
+
+        private static string Truncate(string value, int max)
+        {
+            return String.IsNullOrEmpty(value) || value.Length <= max ? value : value.Substring(0, max) + "…";
+        }
+    }
+}

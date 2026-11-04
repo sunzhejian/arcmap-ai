@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">x86</Platform>
+    <ProjectGuid>{A0D24B60-AB47-4D87-89E8-8F7E9DA1DA30}</ProjectGuid>
+    <OutputType>Library</OutputType>
+    <RootNamespace>ArcMapAI</RootNamespace>
+    <AssemblyName>ArcMapAI</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <FrameworkPathOverride Condition=" '$(FrameworkPathOverride)' == '' ">C:\Windows\Microsoft.NET\Framework\v4.0.30319</FrameworkPathOverride>
+    <ArcGisDesktopDir Condition=" '$(ArcGisDesktopDir)' == '' ">E:\ArcGIS\Desktop10.8\</ArcGisDesktopDir>
+    <ArcObjectsGacRoot Condition=" '$(ArcObjectsGacRoot)' == '' ">C:\Windows\Microsoft.NET\assembly\GAC_MSIL</ArcObjectsGacRoot>
+    <ArcObjectsVersion Condition=" '$(ArcObjectsVersion)' == '' ">10.9.0.0</ArcObjectsVersion>
+    <ArcObjectsToken Condition=" '$(ArcObjectsToken)' == '' ">8fc3cc631e44ad86</ArcObjectsToken>
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+    <PlatformTarget>x86</PlatformTarget>
+    <LangVersion>5</LangVersion>
+    <FileAlignment>512</FileAlignment>
+    <Deterministic>false</Deterministic>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Security" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="ESRI.ArcGIS.Desktop.AddIns">
+      <HintPath>$(ArcGisDesktopDir)bin\ESRI.ArcGIS.Desktop.AddIns.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="ESRI.ArcGIS.ArcMapUI">
+      <HintPath>$(ArcObjectsGacRoot)\ESRI.ArcGIS.ArcMapUI\v4.0_$(ArcObjectsVersion)__$(ArcObjectsToken)\ESRI.ArcGIS.ArcMapUI.dll</HintPath>
+      <Private>False</Private><EmbedInteropTypes>False</EmbedInteropTypes>
+    </Reference>
+    <Reference Include="ESRI.ArcGIS.Carto">
+      <HintPath>$(ArcObjectsGacRoot)\ESRI.ArcGIS.Carto\v4.0_$(ArcObjectsVersion)__$(ArcObjectsToken)\ESRI.ArcGIS.Carto.dll</HintPath>
+      <Private>False</Private><EmbedInteropTypes>False</EmbedInteropTypes>
+    </Reference>
+    <Reference Include="ESRI.ArcGIS.DataSourcesFile">
+      <HintPath>$(ArcObjectsGacRoot)\ESRI.ArcGIS.DataSourcesFile\v4.0_$(ArcObjectsVersion)__$(ArcObjectsToken)\ESRI.ArcGIS.DataSourcesFile.dll</HintPath>
+      <Private>False</Private><EmbedInteropTypes>False</EmbedInteropTypes>
+    </Reference>
+    <Reference Include="ESRI.ArcGIS.DataSourcesGDB">
+      <HintPath>$(ArcObjectsGacRoot)\ESRI.ArcGIS.DataSourcesGDB\v4.0_$(ArcObjectsVersion)__$(ArcObjectsToken)\ESRI.ArcGIS.DataSourcesGDB.dll</HintPath>
+      <Private>False</Private><EmbedInteropTypes>False</EmbedInteropTypes>
+    </Reference>
+    <Reference Include="ESRI.ArcGIS.DataSourcesRaster">
+      <HintPath>$(ArcObjectsGacRoot)\ESRI.ArcGIS.DataSourcesRaster\v4.0_$(ArcObjectsVersion)__$(ArcObjectsToken)\ESRI.ArcGIS.DataSourcesRaster.dll</HintPath>
+      <Private>False</Private><EmbedInteropTypes>False</EmbedInteropTypes>
+    </Reference>
+    <Reference Include="ESRI.ArcGIS.Display">
+      <HintPath>$(ArcObjectsGacRoot)\ESRI.ArcGIS.Display\v4.0_$(ArcObjectsVersion)__$(ArcObjectsToken)\ESRI.ArcGIS.Display.dll</HintPath>
+      <Private>False</Private><EmbedInteropTypes>False</EmbedInteropTypes>
+    </Reference>
+    <Reference Include="ESRI.ArcGIS.Framework">
+      <HintPath>$(ArcObjectsGacRoot)\ESRI.ArcGIS.Framework\v4.0_$(ArcObjectsVersion)__$(ArcObjectsToken)\ESRI.ArcGIS.Framework.dll</HintPath>
+      <Private>False</Private><EmbedInteropTypes>False</EmbedInteropTypes>
+    </Reference>
+    <Reference Include="ESRI.ArcGIS.Geodatabase">
+      <HintPath>$(ArcObjectsGacRoot)\ESRI.ArcGIS.Geodatabase\v4.0_$(ArcObjectsVersion)__$(ArcObjectsToken)\ESRI.ArcGIS.Geodatabase.dll</HintPath>
+      <Private>False</Private><EmbedInteropTypes>False</EmbedInteropTypes>
+    </Reference>
+    <Reference Include="ESRI.ArcGIS.Geometry">
+      <HintPath>$(ArcObjectsGacRoot)\ESRI.ArcGIS.Geometry\v4.0_$(ArcObjectsVersion)__$(ArcObjectsToken)\ESRI.ArcGIS.Geometry.dll</HintPath>
+      <Private>False</Private><EmbedInteropTypes>False</EmbedInteropTypes>
+    </Reference>
+    <Reference Include="ESRI.ArcGIS.Output">
+      <HintPath>$(ArcObjectsGacRoot)\ESRI.ArcGIS.Output\v4.0_$(ArcObjectsVersion)__$(ArcObjectsToken)\ESRI.ArcGIS.Output.dll</HintPath>
+      <Private>False</Private><EmbedInteropTypes>False</EmbedInteropTypes>
+    </Reference>
+    <Reference Include="ESRI.ArcGIS.System">
+      <HintPath>$(ArcObjectsGacRoot)\ESRI.ArcGIS.System\v4.0_$(ArcObjectsVersion)__$(ArcObjectsToken)\ESRI.ArcGIS.System.dll</HintPath>
+      <Private>False</Private><EmbedInteropTypes>False</EmbedInteropTypes>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Config.Designer.cs" />
+    <Compile Include="JsonUtil.cs" />
+    <Compile Include="ToolCatalog.cs" />
+    <Compile Include="MapToolExecutor.cs" />
+    <Compile Include="BridgeServer.cs" />
+    <Compile Include="AiBridgeExtension.cs" />
+    <Compile Include="LlmSettings.cs" />
+    <Compile Include="LlmAgent.cs" />
+    <Compile Include="QuickCommands.cs" />
+    <Compile Include="QuickCommandPalette.cs" />
+    <Compile Include="AiChatControl.cs" />
+    <Compile Include="SettingsForm.cs" />
+    <Compile Include="AiDockableWindow.cs" />
+    <Compile Include="OpenAiPanelButton.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="Config.esriaddinx">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>

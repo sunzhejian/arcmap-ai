@@ -1,0 +1,29 @@
+# 构建产物
+src/ArcMapAI/bin/
+src/ArcMapAI/obj/
+dist/
+*.esriAddIn
+*.suo
+*.user
+.vs/
+
+# Python
+mcp/.venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 本机验证产物与临时文件
+mcp/ui_inspect.py
+mcp/ui_smoke_test.py
+mcp/test_data/test_cities.*
+mcp/test_data/*.png
+settings.json
+*.tmp
+*.log
+
+# 本地工作区与系统文件
+.workbuddy/
+Thumbs.db
+Desktop.ini
+.DS_Store

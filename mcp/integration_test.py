@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import threading
+import urllib.error
+import urllib.request
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+import anyio
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+
+class MockBridgeHandler(BaseHTTPRequestHandler):
+    token = ""
+    calls: list[dict[str, Any]] = []
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+    def _json(self, status: int, payload: dict[str, Any]) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _authorized(self) -> bool:
+        return self.headers.get("X-ArcMapAI-Token") == self.token
+
+    def do_GET(self) -> None:
+        if not self._authorized():
+            self._json(401, {"ok": False, "error": "unauthorized"})
+            return
+        self._json(200, {"ok": True, "status": "ready", "mock": True})
+
+    def do_POST(self) -> None:
+        if not self._authorized():
+            self._json(401, {"ok": False, "error": "unauthorized"})
+            return
+        length = int(self.headers.get("Content-Length", "0"))
+        request = json.loads(self.rfile.read(length).decode("utf-8"))
+        self.calls.append(request)
+        tool = request["tool"]
+        arguments = request.get("arguments", {})
+        if tool == "export_map":
+            self._json(200, {"ok": False, "error": "目标文件已存在；为防止覆盖，请换一个输出路径"})
+            return
+        if tool == "get_map_info":
+            result = {"document": "mock_demo.mxd", "layer_count_including_groups": 2, "mock": True}
+        elif tool == "set_layer_visibility":
+            result = {"layer": arguments["layer"], "visible": arguments["visible"], "mock": True}
+        elif tool == "select_features":
+            result = {"layer": arguments["layer"], "selected_features": 3, "where_clause": arguments["where_clause"], "mock": True}
+        else:
+            result = {"tool": tool, "mock": True}
+        self._json(200, {"ok": True, "result": result})
+
+
+def _blob(result: Any) -> str:
+    if result.structuredContent is not None:
+        return json.dumps(result.structuredContent, ensure_ascii=False)
+    texts = [getattr(item, "text", "") for item in result.content]
+    return "\n".join(texts)
+
+
+async def _exercise_mcp(server_path: pathlib.Path, environment: dict[str, str]) -> None:
+    parameters = StdioServerParameters(command=sys.executable, args=[str(server_path)], env=environment)
+    async with stdio_client(parameters) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            info = await session.call_tool("get_map_info", {})
+            assert not info.isError, _blob(info)
+            assert "mock_demo.mxd" in _blob(info), _blob(info)
+
+            visibility = await session.call_tool("set_layer_visibility", {"layer": "0", "visible": False})
+            assert not visibility.isError, _blob(visibility)
+            assert '"visible": false' in _blob(visibility), _blob(visibility)
+
+            selected = await session.call_tool("select_features", {
+                "layer": "河流", "where_clause": "NAME = '松花江'", "selection_method": "new",
+            })
+            assert not selected.isError, _blob(selected)
+            assert "松花江" in _blob(selected), _blob(selected)
+
+            export = await session.call_tool("export_map", {"output_path": "mock.png", "format": "png", "dpi": 300})
+            assert export.isError, _blob(export)
+            assert "已存在" in _blob(export), _blob(export)
+
+
+def main() -> None:
+    MockBridgeHandler.token = uuid.uuid4().hex
+    MockBridgeHandler.calls = []
+    bridge = ThreadingHTTPServer(("127.0.0.1", 0), MockBridgeHandler)
+    thread = threading.Thread(target=bridge.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with tempfile.TemporaryDirectory(prefix="arcmap-ai-test-") as temporary:
+            state_dir = pathlib.Path(temporary) / "ArcMapAI"
+            state_dir.mkdir()
+            (state_dir / "bridge.json").write_text(json.dumps({
+                "schema_version": 1,
+                "host": "127.0.0.1",
+                "port": bridge.server_port,
+                "token": MockBridgeHandler.token,
+                "process_id": os.getpid(),
+            }), encoding="utf-8")
+            environment = os.environ.copy()
+            environment["LOCALAPPDATA"] = temporary
+            anyio.run(_exercise_mcp, pathlib.Path(__file__).with_name("server.py"), environment)
+
+            unauthorized = urllib.request.Request(
+                f"http://127.0.0.1:{bridge.server_port}/health",
+                headers={"X-ArcMapAI-Token": "wrong-token"},
+            )
+            try:
+                urllib.request.urlopen(unauthorized, timeout=5)
+                raise AssertionError("错误令牌未被拒绝")
+            except urllib.error.HTTPError as exc:
+                assert exc.code == 401, exc.code
+
+        assert MockBridgeHandler.calls[0]["tool"] == "get_map_info"
+        assert MockBridgeHandler.calls[1]["arguments"] == {"layer": "0", "visible": False}
+        assert MockBridgeHandler.calls[2]["arguments"]["where_clause"] == "NAME = '松花江'"
+        print(json.dumps({
+            "integration": "ok",
+            "mock_bridge": True,
+            "mcp_to_http_calls": len(MockBridgeHandler.calls),
+            "unicode_arguments": "ok",
+            "tool_error_propagation": "ok",
+            "token_rejection": 401,
+        }, ensure_ascii=False))
+    finally:
+        bridge.shutdown()
+        bridge.server_close()
+        thread.join(timeout=5)
+
+
+if __name__ == "__main__":
+    main()

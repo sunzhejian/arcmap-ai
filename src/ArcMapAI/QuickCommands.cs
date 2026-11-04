@@ -1,0 +1,74 @@
+using System;
+
+namespace ArcMapAI
+{
+    internal sealed class QuickCommand
+    {
+        public string Category { get; private set; }
+        public string Title { get; private set; }
+        public string Prompt { get; private set; }
+        public string Keywords { get; private set; }
+
+        public QuickCommand(string category, string title, string prompt, string keywords)
+        {
+            Category = category;
+            Title = title;
+            Prompt = prompt;
+            Keywords = keywords ?? "";
+        }
+
+        public bool Matches(string query)
+        {
+            if (String.IsNullOrWhiteSpace(query))
+                return true;
+            string value = query.Trim();
+            return Title.IndexOf(value, StringComparison.OrdinalIgnoreCase) >= 0
+                || Category.IndexOf(value, StringComparison.OrdinalIgnoreCase) >= 0
+                || Keywords.IndexOf(value, StringComparison.OrdinalIgnoreCase) >= 0
+                || Prompt.IndexOf(value, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+    }
+
+    internal static class QuickCommands
+    {
+        public static readonly QuickCommand[] All =
+        {
+            new QuickCommand("地图", "图层清单",
+                "列出当前地图的全部图层，包含图层类型、显隐状态和可用于定位的 path。",
+                "全部 列表 图层 layers"),
+            new QuickCommand("地图", "地图诊断",
+                "读取当前地图文档、活动视图、坐标系、范围和图层数量，检查是否存在异常。",
+                "状态 检查 坐标 mxd 诊断"),
+            new QuickCommand("地图", "全图范围",
+                "缩放到当前地图全图范围。",
+                "缩放 全图 extent"),
+            new QuickCommand("地图", "图层字段",
+                "读取当前活动图层或我指定图层的字段名、别名和类型；图层不明确时先向我确认。",
+                "字段 field 属性 表结构"),
+            new QuickCommand("选择", "查看选择集",
+                "查看当前选择集并缩放到选中要素；没有选中要素时如实提示。",
+                "选中 selected 要素 数量"),
+            new QuickCommand("选择", "清除选择",
+                "清除当前地图所有图层的要素选择集。",
+                "取消 选择 清除 selection"),
+            new QuickCommand("选择", "按属性选择",
+                "按属性条件选择当前地图中的要素。先列出图层和字段，向我确认图层、字段和条件后再执行；不要猜测字段名。",
+                "查询 where sql 筛选 属性"),
+            new QuickCommand("数据", "添加数据",
+                "把本地 Shapefile、文件地理数据库要素类或栅格添加到当前地图。先询问数据路径，路径含空格时原样使用；不要修改源数据。",
+                "加载 shp gdb tif 栅格 layer"),
+            new QuickCommand("数据", "图层显隐",
+                "显示或隐藏我指定的图层，不删除图层和数据；图层不明确时先列出图层让我选择。",
+                "隐藏 显示 可见 visibility"),
+            new QuickCommand("导出", "导出 PNG",
+                "将当前活动视图以 300 DPI 导出为 PNG；先告诉我目标路径，禁止覆盖已有文件。",
+                "出图 图片 地图 png export"),
+            new QuickCommand("导出", "导出 PDF",
+                "将当前活动视图以 300 DPI 导出为 PDF；先告诉我目标路径，禁止覆盖已有文件。",
+                "出图 pdf 打印 export"),
+            new QuickCommand("诊断", "AI 能做什么",
+                "介绍你在当前 ArcMap 中能够执行的真实 GIS 操作、限制，以及使用时需要注意的事项。",
+                "帮助 功能 能力 help")
+        };
+    }
+}
