@@ -82,20 +82,6 @@ namespace ArcMapAI
             return !String.IsNullOrEmpty(commandId) && _entries.TryGetValue(commandId, out entry) ? entry.UseCount : 0;
         }
 
-        public Dictionary<string, int> GetCounts(IEnumerable<QuickCommand> commands)
-        {
-            Dictionary<string, int> result = new Dictionary<string, int>();
-            if (commands == null)
-                return result;
-            foreach (QuickCommand command in commands)
-            {
-                int count = GetUseCount(command.Id);
-                if (count > 0)
-                    result[command.Id] = count;
-            }
-            return result;
-        }
-
         public List<QuickCommand> Sort(IEnumerable<QuickCommand> commands)
         {
             List<QuickCommand> list = new List<QuickCommand>();

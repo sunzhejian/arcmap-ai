@@ -33,6 +33,23 @@ namespace ArcMapAI
         }
     }
 
+    internal sealed class CommandChoice
+    {
+        public QuickCommand Command { get; private set; }
+        public int UseCount { get; private set; }
+
+        public CommandChoice(QuickCommand command, int useCount)
+        {
+            Command = command;
+            UseCount = useCount;
+        }
+
+        public override string ToString()
+        {
+            return UseCount > 0 ? Command.Title + "   (" + UseCount + " 次)" : Command.Title;
+        }
+    }
+
     internal static class QuickCommands
     {
         public static readonly QuickCommand[] All =

@@ -15,10 +15,9 @@ namespace ArcMapAI
         private readonly Label _status = new Label();
         private readonly LlmAgent _agent = new LlmAgent();
         private readonly ComboBox _modelSelector = new ComboBox();
-        private readonly QuickCommandSuggestionPopup _commandPopup = new QuickCommandSuggestionPopup();
+        private readonly ListBox _commandList = new ListBox();
         private readonly QuickCommandUsage _commandUsage = QuickCommandUsage.Load();
         private readonly Button _sortModeButton = new Button();
-        private QuickCommand _pendingCommand;
         private bool _loadingModels;
         private bool _settingInput;
         private CancellationTokenSource _cancellation;
@@ -32,7 +31,7 @@ namespace ArcMapAI
             SuspendLayout();
             BuildUi();
             ResumeLayout(true);
-            AppendMessage("ArcMap AI", "先选择模型，再输入 /ai。指令会直接出现在输入框上方，常用指令会按实际使用次数自动前置。\n\n↑↓ 选择、Enter 填入，也可以直接点击；快捷指令只负责填入输入框，不会自动消耗 Token。", Color.FromArgb(35, 46, 62));
+            AppendMessage("ArcMap AI", "输入 /ai 选择 GIS 指令，↑↓ 选择，Enter 填入。快捷指令不会自动发送或消耗 Token。", Color.FromArgb(35, 46, 62));
         }
 
         private void BuildUi()
@@ -110,40 +109,34 @@ namespace ArcMapAI
 
             TableLayoutPanel commandBar = new TableLayoutPanel();
             commandBar.Dock = DockStyle.Fill;
-            commandBar.BackColor = Color.FromArgb(239, 244, 250);
+            commandBar.BackColor = Color.White;
             commandBar.ColumnCount = 3;
             commandBar.RowCount = 1;
             commandBar.Padding = new Padding(8, 3, 8, 3);
-            commandBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 94));
+            commandBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
             commandBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             commandBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
             Button commandSet = new Button
             {
-                Text = "指令集 /ai",
+                Text = "指令 /ai",
                 Dock = DockStyle.Fill,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Color.White,
-                ForeColor = Color.FromArgb(38, 82, 137),
+                FlatStyle = FlatStyle.System,
                 Margin = new Padding(0, 0, 7, 0)
             };
-            commandSet.FlatAppearance.BorderColor = Color.FromArgb(190, 207, 227);
             commandSet.Click += delegate { ShowAllCommandSuggestions(); };
             commandBar.Controls.Add(commandSet, 0, 0);
             Label commandHint = new Label
             {
-                Text = "输入 /ai 后直接选择指令",
+                Text = "输入 /ai 直接选择",
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft,
-                ForeColor = Color.FromArgb(106, 121, 138),
+                ForeColor = Color.DimGray,
                 AutoEllipsis = true
             };
             commandBar.Controls.Add(commandHint, 1, 0);
             _sortModeButton.Dock = DockStyle.Fill;
-            _sortModeButton.FlatStyle = FlatStyle.Flat;
-            _sortModeButton.BackColor = Color.White;
-            _sortModeButton.ForeColor = Color.FromArgb(38, 82, 137);
+            _sortModeButton.FlatStyle = FlatStyle.System;
             _sortModeButton.Margin = new Padding(7, 0, 0, 0);
-            _sortModeButton.FlatAppearance.BorderColor = Color.FromArgb(190, 207, 227);
             _sortModeButton.Click += delegate { ToggleCommandSortMode(); };
             commandBar.Controls.Add(_sortModeButton, 2, 0);
             UpdateSortModeButton();
@@ -188,18 +181,26 @@ namespace ArcMapAI
             root.Controls.Add(_status, 0, 5);
             RefreshModels();
 
-            _commandPopup.CommandChosen += AcceptCommand;
-            Controls.Add(_commandPopup);
-            _commandPopup.BringToFront();
+            _commandList.Visible = false;
+            _commandList.BorderStyle = BorderStyle.FixedSingle;
+            _commandList.IntegralHeight = false;
+            _commandList.ScrollAlwaysVisible = false;
+            _commandList.TabStop = false;
+            _commandList.Font = new Font(Font.FontFamily, 9F);
+            _commandList.MouseDown += CommandListMouseDown;
+            _commandList.KeyDown += CommandListKeyDown;
+            _commandList.Leave += CommandListLeave;
+            Controls.Add(_commandList);
+            _commandList.BringToFront();
         }
 
         private void ShowAllCommandSuggestions()
         {
             _input.Focus();
-            ShowCommandSuggestions("", "全部指令");
+            ShowCommandSuggestions("");
         }
 
-        private void ShowCommandSuggestions(string query, string headingQuery)
+        private void ShowCommandSuggestions(string query)
         {
             List<QuickCommand> matches = new List<QuickCommand>();
             foreach (QuickCommand command in QuickCommands.All)
@@ -213,31 +214,103 @@ namespace ArcMapAI
                 return;
             }
             List<QuickCommand> ordered = _commandUsage.Sort(matches);
-            int height = _commandPopup.HeightForCount(ordered.Count);
+            _commandList.BeginUpdate();
+            try
+            {
+                _commandList.Items.Clear();
+                foreach (QuickCommand command in ordered)
+                    _commandList.Items.Add(new CommandChoice(command, _commandUsage.GetUseCount(command.Id)));
+            }
+            finally
+            {
+                _commandList.EndUpdate();
+            }
+            if (_commandList.Items.Count > 0)
+                _commandList.SelectedIndex = 0;
+
+            int rows = Math.Min(6, _commandList.Items.Count);
+            int height = rows * _commandList.ItemHeight + 2;
             int inputTop = PointToClient(_input.PointToScreen(Point.Empty)).Y;
-            int top = Math.Max(4, inputTop - height - 6);
-            int width = Math.Max(220, ClientSize.Width - 16);
-            _commandPopup.SetCommands(ordered,
-                String.IsNullOrWhiteSpace(headingQuery) ? query : headingQuery,
-                _commandUsage.GetCounts(ordered));
-            _commandPopup.SetBounds(8, top, width, height);
-            _commandPopup.Visible = true;
-            _commandPopup.BringToFront();
+            _commandList.SetBounds(8, Math.Max(4, inputTop - height - 4),
+                Math.Max(220, ClientSize.Width - 16), height);
+            _commandList.Visible = true;
+            _commandList.BringToFront();
         }
 
         private void PositionCommandSuggestions()
         {
-            if (_commandPopup == null || !_commandPopup.Visible)
+            if (_commandList == null || !_commandList.Visible)
                 return;
-            int height = _commandPopup.Height;
             int inputTop = PointToClient(_input.PointToScreen(Point.Empty)).Y;
-            _commandPopup.SetBounds(8, Math.Max(4, inputTop - height - 6), Math.Max(220, ClientSize.Width - 16), height);
+            _commandList.SetBounds(8, Math.Max(4, inputTop - _commandList.Height - 4),
+                Math.Max(220, ClientSize.Width - 16), _commandList.Height);
         }
 
         private void HideCommandSuggestions()
         {
-            if (_commandPopup != null)
-                _commandPopup.Visible = false;
+            if (_commandList != null)
+                _commandList.Visible = false;
+        }
+
+        private void CommandListMouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left)
+                return;
+            int index = _commandList.IndexFromPoint(e.Location);
+            if (index < 0)
+                return;
+            _commandList.SelectedIndex = index;
+            ActivateSelectedCommand();
+        }
+
+        private void CommandListKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Tab)
+            {
+                e.SuppressKeyPress = true;
+                ActivateSelectedCommand();
+            }
+            else if (e.KeyCode == Keys.Escape)
+            {
+                e.SuppressKeyPress = true;
+                HideCommandSuggestions();
+                _input.Focus();
+            }
+        }
+
+        private void CommandListLeave(object sender, EventArgs e)
+        {
+            if (!_commandList.Visible || !IsHandleCreated)
+                return;
+            try
+            {
+                BeginInvoke(new MethodInvoker(delegate
+                {
+                    if (_commandList.Visible && !_input.Focused && !_commandList.ContainsFocus)
+                        HideCommandSuggestions();
+                }));
+            }
+            catch (InvalidOperationException)
+            {
+                HideCommandSuggestions();
+            }
+        }
+
+        private void ActivateSelectedCommand()
+        {
+            CommandChoice choice = _commandList.SelectedItem as CommandChoice;
+            if (choice != null)
+                AcceptCommand(choice.Command);
+        }
+
+        private void MoveCommandSelection(int delta)
+        {
+            if (_commandList.Items.Count == 0)
+                return;
+            int index = _commandList.SelectedIndex < 0 ? 0 : _commandList.SelectedIndex + delta;
+            if (index < 0) index = _commandList.Items.Count - 1;
+            if (index >= _commandList.Items.Count) index = 0;
+            _commandList.SelectedIndex = index;
         }
 
         private void InputTextChanged(object sender, EventArgs e)
@@ -247,8 +320,6 @@ namespace ArcMapAI
                 HideCommandSuggestions();
                 return;
             }
-            if (String.IsNullOrWhiteSpace(_input.Text))
-                _pendingCommand = null;
             RefreshCommandSuggestionsFromInput();
         }
 
@@ -268,13 +339,13 @@ namespace ArcMapAI
                 query = suffix.Substring(2).Trim();
             else
                 query = suffix;
-            ShowCommandSuggestions(query, null);
+            ShowCommandSuggestions(query);
         }
 
         private void ToggleCommandSortMode()
         {
             bool sortByInitial = !_commandUsage.IsInitialSort;
-            bool wasVisible = _commandPopup.Visible;
+            bool wasVisible = _commandList.Visible;
             _commandUsage.ToggleSortMode();
             UpdateSortModeButton();
             if (wasVisible)
@@ -286,8 +357,8 @@ namespace ArcMapAI
                     ShowAllCommandSuggestions();
             }
             _status.Text = sortByInitial
-                ? "指令集已切换为 A-Z 首字母排序"
-                : "指令集已切换为使用次数排序";
+                ? "已按 A-Z 首字母排序"
+                : "已按使用次数排序";
         }
 
         private void UpdateSortModeButton()
@@ -297,13 +368,13 @@ namespace ArcMapAI
 
         private void InputLeave(object sender, EventArgs e)
         {
-            if (_commandPopup == null || !_commandPopup.Visible || !IsHandleCreated)
+            if (_commandList == null || !_commandList.Visible || !IsHandleCreated)
                 return;
             try
             {
                 BeginInvoke(new MethodInvoker(delegate
                 {
-                    if (_commandPopup.Visible && !_input.Focused && !_commandPopup.ContainsFocus)
+                    if (_commandList.Visible && !_input.Focused && !_commandList.ContainsFocus)
                         HideCommandSuggestions();
                 }));
             }
@@ -317,7 +388,7 @@ namespace ArcMapAI
         {
             if (command == null)
                 return;
-            _pendingCommand = command;
+            _commandUsage.RecordUse(command.Id);
             _settingInput = true;
             try
             {
@@ -331,13 +402,13 @@ namespace ArcMapAI
             }
             HideCommandSuggestions();
             _input.Focus();
-            _status.Text = "已填入“" + command.Title + "”，可修改后按 Ctrl+Enter 发送";
+            _status.Text = "已填入：" + command.Title + "（" + _commandUsage.GetUseCount(command.Id) + " 次）";
         }
 
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            if (_commandPopup != null && _commandPopup.Visible)
+            if (_commandList != null && _commandList.Visible)
                 PositionCommandSuggestions();
         }
 
@@ -389,37 +460,31 @@ namespace ArcMapAI
                 ShowAllCommandSuggestions();
                 return;
             }
-            if (_commandPopup.Visible && !_input.ReadOnly)
+            if (_commandList.Visible && !_input.ReadOnly)
             {
                 if (e.KeyCode == Keys.Down || e.KeyCode == Keys.Up)
                 {
-                    _commandPopup.MoveSelection(e.KeyCode == Keys.Down ? 1 : -1);
+                    MoveCommandSelection(e.KeyCode == Keys.Down ? 1 : -1);
                     e.SuppressKeyPress = true;
                     return;
                 }
                 if (e.KeyCode == Keys.PageDown || e.KeyCode == Keys.PageUp)
                 {
-                    _commandPopup.MoveSelection(e.KeyCode == Keys.PageDown ? 5 : -5);
+                    MoveCommandSelection(e.KeyCode == Keys.PageDown ? 5 : -5);
                     e.SuppressKeyPress = true;
                     return;
                 }
-                if (e.KeyCode == Keys.Enter)
+                if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Tab)
                 {
                     e.SuppressKeyPress = true;
-                    _commandPopup.ActivateSelected();
-                    return;
-                }
-                if (e.KeyCode == Keys.Tab)
-                {
-                    e.SuppressKeyPress = true;
-                    _commandPopup.ActivateSelected();
+                    ActivateSelectedCommand();
                     return;
                 }
                 if (e.KeyCode == Keys.Escape)
                 {
                     e.SuppressKeyPress = true;
                     HideCommandSuggestions();
-                    _status.Text = "已关闭指令列表，输入内容未修改";
+                    _status.Text = "已关闭指令列表";
                     return;
                 }
             }
@@ -440,11 +505,6 @@ namespace ArcMapAI
             {
                 OpenSettings(false);
                 if (String.IsNullOrEmpty(LlmSettings.Load().GetApiKey())) return;
-            }
-            if (_pendingCommand != null)
-            {
-                _commandUsage.RecordUse(_pendingCommand.Id);
-                _pendingCommand = null;
             }
             _input.Clear();
             AppendMessage("你", text, Color.FromArgb(24, 87, 164));
