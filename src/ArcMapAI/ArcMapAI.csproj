@@ -86,7 +86,7 @@
     <Compile Include="LlmSettings.cs" />
     <Compile Include="LlmAgent.cs" />
     <Compile Include="QuickCommands.cs" />
-    <Compile Include="QuickCommandPalette.cs" />
+    <Compile Include="QuickCommandSuggestionPopup.cs" />
     <Compile Include="AiChatControl.cs" />
     <Compile Include="SettingsForm.cs" />
     <Compile Include="AiDockableWindow.cs" />

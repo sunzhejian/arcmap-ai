@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,7 +15,9 @@ namespace ArcMapAI
         private readonly Label _status = new Label();
         private readonly LlmAgent _agent = new LlmAgent();
         private readonly ComboBox _modelSelector = new ComboBox();
+        private readonly QuickCommandSuggestionPopup _commandPopup = new QuickCommandSuggestionPopup();
         private bool _loadingModels;
+        private bool _settingInput;
         private CancellationTokenSource _cancellation;
 
         public AiChatControl()
@@ -26,7 +29,7 @@ namespace ArcMapAI
             SuspendLayout();
             BuildUi();
             ResumeLayout(true);
-            AppendMessage("ArcMap AI", "先选择模型，再输入 /ai 或点击“指令集”选择 GIS 任务。\n\n快捷指令只负责填入输入框，不会自动消耗 Token；确认后再按 Ctrl+Enter 发送。", Color.FromArgb(35, 46, 62));
+            AppendMessage("ArcMap AI", "先选择模型，再输入 /ai。指令会直接出现在输入框上方，可用 ↑↓ 选择、Enter 填入，也可以直接点击。\n\n快捷指令只负责填入输入框，不会自动消耗 Token；确认后再按 Ctrl+Enter 发送。", Color.FromArgb(35, 46, 62));
         }
 
         private void BuildUi()
@@ -120,11 +123,11 @@ namespace ArcMapAI
                 Margin = new Padding(0, 0, 7, 0)
             };
             commandSet.FlatAppearance.BorderColor = Color.FromArgb(190, 207, 227);
-            commandSet.Click += delegate { OpenCommandPalette(); };
+            commandSet.Click += delegate { ShowAllCommandSuggestions(); };
             commandBar.Controls.Add(commandSet, 0, 0);
             Label commandHint = new Label
             {
-                Text = "输入 /ai 或按 Ctrl+/ 打开",
+                Text = "输入 /ai 后直接选择指令",
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = Color.FromArgb(106, 121, 138),
@@ -153,6 +156,8 @@ namespace ArcMapAI
             _input.ScrollBars = ScrollBars.Vertical;
             _input.AcceptsReturn = true;
             _input.KeyDown += InputKeyDown;
+            _input.TextChanged += InputTextChanged;
+            _input.Leave += InputLeave;
             composer.Controls.Add(_input, 0, 0);
             _send.Text = "发送";
             _send.Dock = DockStyle.Fill;
@@ -169,17 +174,123 @@ namespace ArcMapAI
             _status.Text = AiBridgeExtension.Server == null ? "本地桥未启动" : "本地桥就绪 · 127.0.0.1:" + AiBridgeExtension.Server.Port;
             root.Controls.Add(_status, 0, 5);
             RefreshModels();
+
+            _commandPopup.CommandChosen += AcceptCommand;
+            Controls.Add(_commandPopup);
+            _commandPopup.BringToFront();
         }
 
-        private void OpenCommandPalette()
+        private void ShowAllCommandSuggestions()
         {
-            string prompt = QuickCommandPalette.Pick(FindForm());
-            if (String.IsNullOrEmpty(prompt))
-                return;
-            _input.Text = prompt;
             _input.Focus();
-            _input.SelectionStart = _input.TextLength;
-            _status.Text = "指令已填入，可修改后按 Ctrl+Enter 发送";
+            ShowCommandSuggestions("", "全部指令");
+        }
+
+        private void ShowCommandSuggestions(string query, string headingQuery)
+        {
+            List<QuickCommand> matches = new List<QuickCommand>();
+            foreach (QuickCommand command in QuickCommands.All)
+            {
+                if (command.Matches(query))
+                    matches.Add(command);
+            }
+            if (matches.Count == 0)
+            {
+                HideCommandSuggestions();
+                return;
+            }
+            int height = _commandPopup.HeightForCount(matches.Count);
+            int inputTop = PointToClient(_input.PointToScreen(Point.Empty)).Y;
+            int top = Math.Max(4, inputTop - height - 6);
+            int width = Math.Max(220, ClientSize.Width - 16);
+            _commandPopup.SetCommands(matches, String.IsNullOrWhiteSpace(headingQuery) ? query : headingQuery);
+            _commandPopup.SetBounds(8, top, width, height);
+            _commandPopup.Visible = true;
+            _commandPopup.BringToFront();
+        }
+
+        private void PositionCommandSuggestions()
+        {
+            if (_commandPopup == null || !_commandPopup.Visible)
+                return;
+            int height = _commandPopup.Height;
+            int inputTop = PointToClient(_input.PointToScreen(Point.Empty)).Y;
+            _commandPopup.SetBounds(8, Math.Max(4, inputTop - height - 6), Math.Max(220, ClientSize.Width - 16), height);
+        }
+
+        private void HideCommandSuggestions()
+        {
+            if (_commandPopup != null)
+                _commandPopup.Visible = false;
+        }
+
+        private void InputTextChanged(object sender, EventArgs e)
+        {
+            if (_settingInput || _input.ReadOnly)
+            {
+                HideCommandSuggestions();
+                return;
+            }
+            string text = _input.Text.TrimStart();
+            if (!text.StartsWith("/", StringComparison.Ordinal))
+            {
+                HideCommandSuggestions();
+                return;
+            }
+            string suffix = text.Substring(1).Trim();
+            string query;
+            if (suffix.Length == 0 || "ai".StartsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                query = "";
+            else if (suffix.StartsWith("ai", StringComparison.OrdinalIgnoreCase))
+                query = suffix.Substring(2).Trim();
+            else
+                query = suffix;
+            ShowCommandSuggestions(query, null);
+        }
+
+        private void InputLeave(object sender, EventArgs e)
+        {
+            if (_commandPopup == null || !_commandPopup.Visible || !IsHandleCreated)
+                return;
+            try
+            {
+                BeginInvoke(new MethodInvoker(delegate
+                {
+                    if (_commandPopup.Visible && !_input.Focused && !_commandPopup.ContainsFocus)
+                        HideCommandSuggestions();
+                }));
+            }
+            catch (InvalidOperationException)
+            {
+                HideCommandSuggestions();
+            }
+        }
+
+        private void AcceptCommand(QuickCommand command)
+        {
+            if (command == null)
+                return;
+            _settingInput = true;
+            try
+            {
+                _input.Text = command.Prompt;
+                _input.SelectionStart = _input.TextLength;
+                _input.SelectionLength = 0;
+            }
+            finally
+            {
+                _settingInput = false;
+            }
+            HideCommandSuggestions();
+            _input.Focus();
+            _status.Text = "已填入“" + command.Title + "”，可修改后按 Ctrl+Enter 发送";
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (_commandPopup != null && _commandPopup.Visible)
+                PositionCommandSuggestions();
         }
 
         private void RefreshModels()
@@ -227,16 +338,42 @@ namespace ArcMapAI
             if (e.Control && e.KeyCode == Keys.OemQuestion && !_input.ReadOnly)
             {
                 e.SuppressKeyPress = true;
-                OpenCommandPalette();
+                ShowAllCommandSuggestions();
                 return;
             }
-            if (e.KeyCode == Keys.Enter && !_input.ReadOnly &&
-                _input.Text.Trim().Equals("/ai", StringComparison.OrdinalIgnoreCase))
+            if (_commandPopup.Visible && !_input.ReadOnly)
             {
-                e.SuppressKeyPress = true;
-                _input.Clear();
-                OpenCommandPalette();
-                return;
+                if (e.KeyCode == Keys.Down || e.KeyCode == Keys.Up)
+                {
+                    _commandPopup.MoveSelection(e.KeyCode == Keys.Down ? 1 : -1);
+                    e.SuppressKeyPress = true;
+                    return;
+                }
+                if (e.KeyCode == Keys.PageDown || e.KeyCode == Keys.PageUp)
+                {
+                    _commandPopup.MoveSelection(e.KeyCode == Keys.PageDown ? 5 : -5);
+                    e.SuppressKeyPress = true;
+                    return;
+                }
+                if (e.KeyCode == Keys.Enter)
+                {
+                    e.SuppressKeyPress = true;
+                    _commandPopup.ActivateSelected();
+                    return;
+                }
+                if (e.KeyCode == Keys.Tab)
+                {
+                    e.SuppressKeyPress = true;
+                    _commandPopup.ActivateSelected();
+                    return;
+                }
+                if (e.KeyCode == Keys.Escape)
+                {
+                    e.SuppressKeyPress = true;
+                    HideCommandSuggestions();
+                    _status.Text = "已关闭指令列表，输入内容未修改";
+                    return;
+                }
             }
             if (e.Control && e.KeyCode == Keys.Enter && _send.Enabled)
             {
@@ -250,6 +387,7 @@ namespace ArcMapAI
             string text = _input.Text.Trim();
             if (String.IsNullOrEmpty(text))
                 return;
+            HideCommandSuggestions();
             if (String.IsNullOrEmpty(LlmSettings.Load().GetApiKey()))
             {
                 OpenSettings(false);
