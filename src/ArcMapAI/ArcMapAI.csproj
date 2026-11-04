@@ -88,6 +88,7 @@
     <Compile Include="BridgeServer.cs" />
     <Compile Include="AiBridgeExtension.cs" />
     <Compile Include="LlmSettings.cs" />
+    <Compile Include="ThinkingRequest.cs" />
     <Compile Include="LlmAgent.cs" />
     <Compile Include="ChatImageAttachment.cs" />
     <Compile Include="QuickCommands.cs" />

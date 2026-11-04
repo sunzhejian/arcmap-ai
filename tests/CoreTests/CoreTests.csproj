@@ -38,6 +38,9 @@
     <Compile Include="..\..\src\ArcMapAI\QuickCommandSorter.cs">
       <Link>Source\QuickCommandSorter.cs</Link>
     </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ThinkingRequest.cs">
+      <Link>Source\ThinkingRequest.cs</Link>
+    </Compile>
     <Compile Include="..\..\src\ArcMapAI\ChatImageAttachment.cs">
       <Link>Source\ChatImageAttachment.cs</Link>
     </Compile>

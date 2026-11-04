@@ -15,6 +15,8 @@ namespace ArcMapAI
         private readonly TextBox _displayName = new TextBox();
         private readonly TextBox _apiKey = new TextBox();
         private readonly CheckBox _showKey = new CheckBox();
+        private readonly ComboBox _thinkingMode = new ComboBox();
+        private readonly ComboBox _thinkingEffort = new ComboBox();
         private readonly CheckBox _sendTemperature = new CheckBox();
         private readonly TextBox _temperature = new TextBox();
         private readonly LlmSettings _settings;
@@ -32,7 +34,7 @@ namespace ArcMapAI
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(580, 515);
+            ClientSize = new Size(580, 594);
             Font = new Font("Microsoft YaHei UI", 9F);
             BackColor = Color.White;
             DoubleBuffered = true;
@@ -43,8 +45,10 @@ namespace ArcMapAI
             layout.ColumnCount = 2;
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 112));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowCount = 11;
-            for (int i = 0; i < 9; i++) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, i == 3 || i == 7 ? 32 : 39));
+            layout.RowCount = 13;
+            int[] fixedHeights = { 39, 39, 39, 32, 39, 39, 39, 39, 39, 32, 39 };
+            foreach (int height in fixedHeights)
+                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
             Controls.Add(layout);
@@ -103,25 +107,43 @@ namespace ArcMapAI
             keyPanel.Controls.Add(_showKey, 1, 0);
             layout.Controls.Add(keyPanel, 1, 6);
 
-            layout.Controls.Add(MakeLabel("高级配置"), 0, 7);
+            layout.Controls.Add(MakeLabel("思考模式"), 0, 7);
+            _thinkingMode.Dock = DockStyle.Fill;
+            _thinkingMode.DropDownStyle = ComboBoxStyle.DropDownList;
+            _thinkingMode.Items.Add("自动（使用接口默认）");
+            _thinkingMode.Items.Add("开启思考");
+            _thinkingMode.Items.Add("关闭思考");
+            _thinkingMode.SelectedIndex = 0;
+            _thinkingMode.SelectedIndexChanged += delegate { UpdateThinkingAvailability(); };
+            layout.Controls.Add(_thinkingMode, 1, 7);
+
+            layout.Controls.Add(MakeLabel("思考强度"), 0, 8);
+            _thinkingEffort.Dock = DockStyle.Fill;
+            _thinkingEffort.DropDownStyle = ComboBoxStyle.DropDownList;
+            _thinkingEffort.Items.Add("低");
+            _thinkingEffort.Items.Add("中");
+            _thinkingEffort.Items.Add("高");
+            _thinkingEffort.SelectedIndex = 1;
+            layout.Controls.Add(_thinkingEffort, 1, 8);
+
+            layout.Controls.Add(MakeLabel("高级配置"), 0, 9);
             _sendTemperature.Text = "发送 temperature（仅在接口支持时开启）";
             _sendTemperature.AutoSize = true;
             _sendTemperature.Anchor = AnchorStyles.Left;
-            layout.Controls.Add(_sendTemperature, 1, 7);
-            layout.Controls.Add(MakeLabel("temperature"), 0, 8);
+            layout.Controls.Add(_sendTemperature, 1, 9);
+            layout.Controls.Add(MakeLabel("temperature"), 0, 10);
             _temperature.Dock = DockStyle.Fill;
             _temperature.Text = "0.1";
-            layout.Controls.Add(_temperature, 1, 8);
+            layout.Controls.Add(_temperature, 1, 10);
 
             Label note = new Label
             {
-                Text = "默认不发送 temperature，兼容 auto 等受限模型。Key 使用 Windows DPAPI 加密；留空则保留已保存 Key。实际对话会消耗模型 Token。",
+                Text = "思考模式默认“自动”，不附加任何思考参数，因此不会影响现有接口兼容性。开启后按接口域名映射 Qwen 的 enable_thinking/thinking_budget、OpenAI 的 reasoning_effort，或 GLM/DeepSeek 的 thinking 对象。关闭思考仅在接口支持时生效。默认不发送 temperature；Key 使用 Windows DPAPI 加密，留空保留原 Key。",
                 Dock = DockStyle.Fill,
-                ForeColor = Color.DimGray,
-                AutoEllipsis = true
+                ForeColor = Color.DimGray
             };
             layout.SetColumnSpan(note, 2);
-            layout.Controls.Add(note, 0, 9);
+            layout.Controls.Add(note, 0, 11);
 
             FlowLayoutPanel buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
             Button save = MakeButton("保存模型", 100);
@@ -134,7 +156,7 @@ namespace ArcMapAI
             delete.Click += delegate { DeleteCurrent(); };
             buttons.Controls.Add(delete);
             layout.SetColumnSpan(buttons, 2);
-            layout.Controls.Add(buttons, 0, 10);
+            layout.Controls.Add(buttons, 0, 12);
             AcceptButton = save;
             CancelButton = cancel;
 
@@ -165,6 +187,16 @@ namespace ArcMapAI
             _apiKey.Clear();
             _sendTemperature.Checked = selected.SendTemperature;
             _temperature.Text = selected.Temperature.ToString(CultureInfo.InvariantCulture);
+            _thinkingMode.SelectedIndex = selected.ThinkingMode == ThinkingRequest.ModeOn ? 1
+                : selected.ThinkingMode == ThinkingRequest.ModeOff ? 2 : 0;
+            _thinkingEffort.SelectedIndex = selected.ReasoningEffort == ThinkingRequest.EffortLow ? 0
+                : selected.ReasoningEffort == ThinkingRequest.EffortHigh ? 2 : 1;
+            UpdateThinkingAvailability();
+        }
+
+        private void UpdateThinkingAvailability()
+        {
+            _thinkingEffort.Enabled = _thinkingMode.SelectedIndex == 1;
         }
 
         private void BeginNew()
@@ -181,6 +213,9 @@ namespace ArcMapAI
             _apiKey.Clear();
             _sendTemperature.Checked = false;
             _temperature.Text = "0.1";
+            _thinkingMode.SelectedIndex = 0;
+            _thinkingEffort.SelectedIndex = 1;
+            UpdateThinkingAvailability();
             _model.Focus();
         }
 
@@ -211,6 +246,10 @@ namespace ArcMapAI
                 _profile.DisplayName = _displayName.Text.Trim();
                 _profile.SendTemperature = _sendTemperature.Checked;
                 _profile.Temperature = temperature;
+                _profile.ThinkingMode = _thinkingMode.SelectedIndex == 1 ? ThinkingRequest.ModeOn
+                    : _thinkingMode.SelectedIndex == 2 ? ThinkingRequest.ModeOff : ThinkingRequest.ModeAuto;
+                _profile.ReasoningEffort = _thinkingEffort.SelectedIndex == 0 ? ThinkingRequest.EffortLow
+                    : _thinkingEffort.SelectedIndex == 2 ? ThinkingRequest.EffortHigh : ThinkingRequest.EffortMedium;
                 if (_isNew) _settings.Models.Add(_profile);
                 _settings.ActiveModelId = _profile.Id;
                 _settings.Save(_apiKey.Text);

@@ -52,6 +52,7 @@ namespace ArcMapAI
                 };
                 if (profile.SendTemperature)
                     payload["temperature"] = profile.Temperature;
+                ThinkingRequest.Apply(payload, settings.ChatCompletionsEndpoint, profile.ThinkingMode, profile.ReasoningEffort);
                 Dictionary<string, object> responseObject = await SendAsync(settings, apiKey, payload, cancellationToken);
                 List<object> choices = JsonUtil.List(responseObject, "choices");
                 if (choices.Count == 0)

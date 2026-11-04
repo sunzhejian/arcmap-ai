@@ -18,6 +18,8 @@ namespace ArcMapAI
         public bool FullUrl { get; set; }
         public bool SendTemperature { get; set; }
         public double Temperature { get; set; }
+        public string ThinkingMode { get; set; }
+        public string ReasoningEffort { get; set; }
 
         public ModelProfile()
         {
@@ -29,6 +31,8 @@ namespace ArcMapAI
             FullUrl = false;
             SendTemperature = false;
             Temperature = 0.1;
+            ThinkingMode = ThinkingRequest.ModeAuto;
+            ReasoningEffort = ThinkingRequest.EffortMedium;
         }
 
         public string Label
@@ -169,6 +173,8 @@ namespace ArcMapAI
                 if (String.IsNullOrWhiteSpace(profile.Model)) profile.Model = "MiniMax-M3";
                 if (profile.DisplayName == null) profile.DisplayName = "";
                 if (profile.ApiKeyProtected == null) profile.ApiKeyProtected = "";
+                profile.ThinkingMode = ThinkingRequest.NormalizeMode(profile.ThinkingMode);
+                profile.ReasoningEffort = ThinkingRequest.NormalizeEffort(profile.ReasoningEffort);
             }
             bool activeExists = false;
             foreach (ModelProfile profile in Models) activeExists |= profile.Id == ActiveModelId;

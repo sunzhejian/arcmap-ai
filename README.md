@@ -7,7 +7,7 @@
 ## 功能
 
 - **ArcMap 内嵌 AI 面板**：读取地图、图层和字段，执行真实 GIS 操作。
-- **多模型配置**：保存、切换、编辑和删除多个 OpenAI 兼容模型；支持完整 URL、自定义模型 ID 与可选 `temperature`。
+- **多模型配置**：保存、切换、编辑和删除多个 OpenAI 兼容模型；支持完整 URL、自定义模型 ID、可选 `temperature`，以及按模型保存的思考模式和思考强度。
 - **图片读图**：在输入框按 `Ctrl+V`，可直接附加剪贴板截图或复制的图片文件；发送时按 OpenAI `image_url` 格式传给模型。支持替换、移除和仅发图片，需使用支持视觉输入的模型。
 - **地图渲染与标注**：支持为栅格设置内置或自定义色带、拉伸方式和波段，为矢量图层设置填充、描边、线宽、点大小和透明度，并按字段开启标注。还支持数值字段的等间距/分位数分级配色，以及分类字段的唯一值配色。更改只作用于当前 MXD 显示，不改源数据。
 - **布局整饰**：可向当前 PageLayout 添加标题、图例、比例尺、指北针和数据来源，并切换到布局视图；重跑会替换同名 ArcMapAI 元素，不会删除其他版面内容。
@@ -118,7 +118,19 @@ python install.py rollback
 3. 填写请求地址，例如 `https://api.example.com/v1`。
 4. 若服务地址不是以 `/chat/completions` 结尾，保持“使用完整 URL”未勾选，程序会自动补全；若已填写完整端点则勾选。
 5. 填写模型 ID、展示名称和 API Key。
-6. 仅当接口明确支持 `temperature` 时勾选“发送 temperature”，默认不发送。
+6. 选择思考模式：
+   - “自动（使用接口默认）”不附加任何思考参数，兼容性最好。
+   - “开启思考”再选择低/中/高强度。
+   - “关闭思考”仅在接口支持显式关闭时生效。
+7. 仅当接口明确支持 `temperature` 时勾选“发送 temperature”，默认不发送。
+
+思考参数按接口域名自动映射：
+
+- Qwen / DashScope / 阿里云 / SiliconFlow / ModelScope：`enable_thinking` + `thinking_budget`
+- OpenAI：`reasoning_effort`
+- GLM / 智谱 / 火山 / DeepSeek：`thinking: {type: enabled|disabled}`
+
+如果使用的兼容服务不识别这些字段，请保持“自动”，或按服务商文档确认后再开启。思考 Token 通常按输出计费，强度越高耗时与费用越高。
 
 API Key 只保存在本机 `%APPDATA%\ArcMapAI\settings.json`，以 Windows DPAPI 当前用户范围加密。仓库和日志中不会写入明文 Key。
 
@@ -193,7 +205,7 @@ cd mcp
 
 - [开发计划与验证方案](docs/DEVELOPMENT_PLAN.md)
 - [变更记录](CHANGELOG.md)
-- [v0.10.1 发布说明](docs/releases/v0.10.1.md)
+- [v0.11.0 发布说明](docs/releases/v0.11.0.md)
 
 Git 约定：
 

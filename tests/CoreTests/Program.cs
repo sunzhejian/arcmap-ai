@@ -19,6 +19,7 @@ namespace CoreTests
                 TestCommandSorting();
                 TestColorParsing();
                 TestClassificationBreaks();
+                TestThinkingRequest();
                 TestGuidelines();
                 TestJsonRoundTrip();
                 TestImageAttachment();
@@ -109,6 +110,45 @@ namespace CoreTests
 
             ExpectFailure(delegate { CartographyMath.EqualIntervalBreaks(new[] { 2.0, 2.0 }, 3); }, "相同值应抛错");
             ExpectFailure(delegate { CartographyMath.QuantileBreaks(new[] { 1.0 }, 3); }, "单值应抛错");
+            Pass();
+        }
+
+        private static void TestThinkingRequest()
+        {
+            string qwen = "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1/chat/completions";
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            ThinkingRequest.Apply(payload, qwen, ThinkingRequest.ModeOn, ThinkingRequest.EffortHigh);
+            Assert(Convert.ToBoolean(payload["enable_thinking"]), "Qwen 开启思考参数错误");
+            Assert(Convert.ToInt32(payload["thinking_budget"]) == 16384, "Qwen 高强度预算错误");
+            Assert(!payload.ContainsKey("reasoning_effort"), "Qwen 不应发送 reasoning_effort");
+
+            payload.Clear();
+            ThinkingRequest.Apply(payload, qwen, ThinkingRequest.ModeOff, ThinkingRequest.EffortLow);
+            Assert(!Convert.ToBoolean(payload["enable_thinking"]), "Qwen 关闭思考参数错误");
+            Assert(!payload.ContainsKey("thinking_budget"), "关闭思考不应发送 budget");
+
+            payload.Clear();
+            ThinkingRequest.Apply(payload, qwen, ThinkingRequest.ModeAuto, ThinkingRequest.EffortHigh);
+            Assert(payload.Count == 0, "自动模式不应附加任何思考参数");
+
+            payload.Clear();
+            ThinkingRequest.Apply(payload, "https://api.openai.com/v1/chat/completions",
+                ThinkingRequest.ModeOn, ThinkingRequest.EffortMedium);
+            Assert(Convert.ToString(payload["reasoning_effort"]) == "medium", "OpenAI reasoning_effort 错误");
+
+            payload.Clear();
+            ThinkingRequest.Apply(payload, "https://api.openai.com/v1/chat/completions",
+                ThinkingRequest.ModeOff, ThinkingRequest.EffortHigh);
+            Assert(payload.Count == 0, "OpenAI 不支持显式关闭时不应附加参数");
+
+            payload.Clear();
+            ThinkingRequest.Apply(payload, "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+                ThinkingRequest.ModeOn, ThinkingRequest.EffortMedium);
+            Dictionary<string, object> thinking = payload["thinking"] as Dictionary<string, object>;
+            Assert(thinking != null && Convert.ToString(thinking["type"]) == "enabled", "thinking 对象协议错误");
+
+            Assert(ThinkingRequest.NormalizeMode("bad") == ThinkingRequest.ModeAuto, "非法思考模式应回退 auto");
+            Assert(ThinkingRequest.NormalizeEffort("bad") == ThinkingRequest.EffortMedium, "非法强度应回退 medium");
             Pass();
         }
 
