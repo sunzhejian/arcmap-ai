@@ -14,6 +14,33 @@ namespace ArcMapAI
             tools.Add(Tool("zoom_to_full_extent", "缩放到当前地图全图范围。", ObjectSchema(new Dictionary<string, object>(), new string[0])));
             tools.Add(Tool("zoom_to_selection", "缩放到当前选中要素；若没有选中要素会返回错误。", ObjectSchema(new Dictionary<string, object>(), new string[0])));
             tools.Add(Tool("set_layer_visibility", "设置图层显示或隐藏，不删除数据。", ObjectSchema(new Dictionary<string, object> { { "layer", Parameter("string", "图层名称或 path") }, { "visible", Parameter("boolean", "true 显示，false 隐藏") } }, new[] { "layer", "visible" })));
+            tools.Add(Tool("set_raster_symbology", "修改栅格图层的显示色带与拉伸，不修改源数据。单波段黑白结果图改成彩色时应优先调用；先 list_layers 确认栅格图层。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "layer", Parameter("string", "栅格图层名称或 path") },
+                { "color_ramp", EnumParameter("内置色带；传 colors 时自定义颜色优先", "blue-red", "spectral", "terrain", "viridis", "warm", "cool", "grayscale") },
+                { "colors", StringArrayParameter("可选的自定义色带颜色，2-8 个十六进制颜色，如 [\"#2166AC\", \"#B2182B\"]；优先于 color_ramp") },
+                { "stretch_type", EnumParameter("拉伸方式，默认 min-max", "min-max", "std-dev", "histogram", "none") },
+                { "band_index", Parameter("integer", "用于渲染的波段索引，从 0 开始，默认 0") },
+                { "invert", Parameter("boolean", "是否反转色带，默认 false") }
+            }, new[] { "layer" })));
+            tools.Add(Tool("set_vector_symbology", "把矢量图层设置为单色符号，可改填充色、描边、线宽、点大小和透明度；仅修改当前 MXD 显示。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "layer", Parameter("string", "矢量图层名称或 path") },
+                { "fill_color", Parameter("string", "面或点的填充色，十六进制，默认 #4E79A7") },
+                { "outline_color", Parameter("string", "面图层描边色，十六进制，默认 #FFFFFF") },
+                { "line_color", Parameter("string", "线图层颜色，十六进制，默认 #4E79A7") },
+                { "line_width", Parameter("number", "线宽，单位点，0.1-20，默认 1") },
+                { "marker_size", Parameter("number", "点符号大小，2-50，默认 6") },
+                { "transparency", Parameter("integer", "图层透明度，0-100，默认 0") }
+            }, new[] { "layer" })));
+            tools.Add(Tool("set_layer_labels", "开启或关闭矢量图层标注，可按字段设置标注颜色和字号；仅修改当前 MXD 显示。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "layer", Parameter("string", "矢量图层名称或 path") },
+                { "field", Parameter("string", "用于标注的字段名；关闭标注时可不传") },
+                { "enabled", Parameter("boolean", "true 开启标注，false 关闭，默认 true") },
+                { "font_size", Parameter("number", "标注字号，4-72，默认 10") },
+                { "color", Parameter("string", "标注颜色，十六进制，默认 #333333") }
+            }, new[] { "layer" })));
             tools.Add(Tool("select_features", "按 SQL where 子句选择矢量要素。空 where 表示选择全部。", ObjectSchema(new Dictionary<string, object> { { "layer", Parameter("string", "矢量图层名称或 path") }, { "where_clause", Parameter("string", "ArcObjects 查询条件，例如 POPULATION > 1000；可为空") }, { "selection_method", EnumParameter("选择方式", "new", "add", "subtract") } }, new[] { "layer" })));
             tools.Add(Tool("clear_selection", "清除指定图层或整个地图的选择集。", ObjectSchema(new Dictionary<string, object> { { "layer", Parameter("string", "可选；为空则清除所有图层选择") } }, new string[0])));
             tools.Add(Tool("add_feature_layer", "把本地 Shapefile、文件地理数据库要素类或常见栅格数据加入当前地图；不会移动或修改源数据。", ObjectSchema(new Dictionary<string, object> { { "data_path", Parameter("string", "完整路径，如 C:\\data\\road.shp 或 C:\\data\\city.gdb\\road") }, { "layer_name", Parameter("string", "可选的显示名称") } }, new[] { "data_path" })));
@@ -56,6 +83,18 @@ namespace ArcMapAI
         private static Dictionary<string, object> EnumParameter(string description, params string[] values)
         {
             return new Dictionary<string, object> { { "type", "string" }, { "description", description }, { "enum", values } };
+        }
+
+        private static Dictionary<string, object> StringArrayParameter(string description)
+        {
+            return new Dictionary<string, object>
+            {
+                { "type", "array" },
+                { "description", description },
+                { "items", new Dictionary<string, object> { { "type", "string" } } },
+                { "minItems", 2 },
+                { "maxItems", 8 }
+            };
         }
     }
 }

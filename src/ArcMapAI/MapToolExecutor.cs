@@ -32,6 +32,9 @@ namespace ArcMapAI
                 case "zoom_to_full_extent": return ZoomToFullExtent(document);
                 case "zoom_to_selection": return ZoomToSelection(document);
                 case "set_layer_visibility": return SetLayerVisibility(document, Required(args, "layer"), JsonUtil.Bool(args, "visible", true));
+                case "set_raster_symbology": return SetRasterSymbology(document, args);
+                case "set_vector_symbology": return SetVectorSymbology(document, args);
+                case "set_layer_labels": return SetLayerLabels(document, args);
                 case "select_features": return SelectFeatures(document, args);
                 case "clear_selection": return ClearSelection(document, JsonUtil.String(args, "layer", ""));
                 case "add_feature_layer": return AddLayer(document, args);
@@ -198,8 +201,335 @@ namespace ArcMapAI
             return new Dictionary<string, object> { { "layer", target.Name }, { "visible", visible } };
         }
 
-        private static object SelectFeatures(IMxDocument document, IDictionary<string, object> args)
+        private static object SetRasterSymbology(IMxDocument document, IDictionary<string, object> args)
         {
+            string layerId = Required(args, "layer");
+            ILayer layer = FindLayer(document.FocusMap, layerId).Layer;
+            IRasterLayer rasterLayer = layer as IRasterLayer;
+            if (rasterLayer == null || rasterLayer.Raster == null)
+                throw new InvalidOperationException("该图层不是可渲染的栅格图层: " + layerId);
+
+            int bandIndex = JsonUtil.Int(args, "band_index", 0);
+            if (bandIndex < 0)
+                throw new ArgumentOutOfRangeException("band_index", "band_index 不能小于 0。");
+            IRasterBandCollection bands = rasterLayer.Raster as IRasterBandCollection;
+            if (bands != null && bandIndex >= bands.Count)
+                throw new ArgumentOutOfRangeException("band_index", "栅格只有 " + bands.Count + " 个波段，band_index 超出范围。");
+
+            List<string> colors = CustomColors(args);
+            string rampName = JsonUtil.String(args, "color_ramp", "").Trim().ToLowerInvariant();
+            if (colors.Count == 0)
+            {
+                if (String.IsNullOrEmpty(rampName))
+                    rampName = "blue-red";
+                colors = NamedColorRamp(rampName);
+            }
+            else
+            {
+                rampName = "custom";
+            }
+            if (colors.Count < 2 || colors.Count > 8)
+                throw new ArgumentException("色带需要 2-8 个十六进制颜色。");
+
+            string stretchName = JsonUtil.String(args, "stretch_type", "min-max").Trim().ToLowerInvariant();
+            esriRasterStretchTypesEnum stretchType;
+            switch (stretchName)
+            {
+                case "min-max":
+                case "minmax":
+                case "minimum-maximum":
+                    stretchType = esriRasterStretchTypesEnum.esriRasterStretch_MinimumMaximum;
+                    stretchName = "min-max";
+                    break;
+                case "std-dev":
+                case "stddev":
+                case "standard-deviations":
+                    stretchType = esriRasterStretchTypesEnum.esriRasterStretch_StandardDeviations;
+                    stretchName = "std-dev";
+                    break;
+                case "histogram":
+                case "equalize":
+                    stretchType = esriRasterStretchTypesEnum.esriRasterStretch_HistogramEqualize;
+                    stretchName = "histogram";
+                    break;
+                case "none":
+                    stretchType = esriRasterStretchTypesEnum.esriRasterStretch_NONE;
+                    break;
+                default:
+                    throw new ArgumentException("stretch_type 仅支持 min-max、std-dev、histogram、none。");
+            }
+
+            IColorRamp colorRamp = BuildColorRamp(colors);
+            IRasterStretchColorRampRenderer stretchRenderer = new RasterStretchColorRampRendererClass();
+            IRasterRenderer renderer = (IRasterRenderer)stretchRenderer;
+            renderer.Raster = rasterLayer.Raster;
+            renderer.Update();
+            stretchRenderer.BandIndex = bandIndex;
+            stretchRenderer.ColorRamp = colorRamp;
+            IRasterStretch stretch = (IRasterStretch)renderer;
+            stretch.StretchType = stretchType;
+            if (stretchType == esriRasterStretchTypesEnum.esriRasterStretch_StandardDeviations)
+                stretch.StandardDeviationsParam = 2.0;
+            stretch.Invert = JsonUtil.Bool(args, "invert", false);
+            rasterLayer.Renderer = renderer;
+            document.ActiveView.Refresh();
+            document.UpdateContents();
+            return new Dictionary<string, object>
+            {
+                { "layer", rasterLayer.Name },
+                { "renderer", "stretch-color-ramp" },
+                { "color_ramp", rampName },
+                { "colors", colors },
+                { "stretch_type", stretchName },
+                { "band_index", bandIndex },
+                { "invert", stretch.Invert },
+                { "source_data_modified", false }
+            };
+        }
+
+        private static object SetVectorSymbology(IMxDocument document, IDictionary<string, object> args)
+        {
+            string layerId = Required(args, "layer");
+            ILayer layer = FindLayer(document.FocusMap, layerId).Layer;
+            IFeatureLayer featureLayer = layer as IFeatureLayer;
+            IGeoFeatureLayer geoLayer = layer as IGeoFeatureLayer;
+            if (featureLayer == null || geoLayer == null || featureLayer.FeatureClass == null)
+                throw new InvalidOperationException("该图层不是可设置符号的矢量图层: " + layerId);
+
+            string fillColor = JsonUtil.String(args, "fill_color", "#4E79A7").Trim();
+            string outlineColor = JsonUtil.String(args, "outline_color", "#FFFFFF").Trim();
+            string lineColor = JsonUtil.String(args, "line_color", "#4E79A7").Trim();
+            double lineWidth = Number(args, "line_width", 1.0, 0.1, 20.0, "line_width");
+            double markerSize = Number(args, "marker_size", 6.0, 2.0, 50.0, "marker_size");
+            int transparency = JsonUtil.Int(args, "transparency", 0);
+            if (transparency < 0 || transparency > 100)
+                throw new ArgumentOutOfRangeException("transparency", "transparency 必须在 0-100 之间。");
+
+            ISimpleRenderer renderer = new SimpleRendererClass();
+            esriGeometryType shapeType = featureLayer.FeatureClass.ShapeType;
+            string symbolType;
+            if (shapeType == esriGeometryType.esriGeometryPoint || shapeType == esriGeometryType.esriGeometryMultipoint)
+            {
+                ISimpleMarkerSymbol marker = new SimpleMarkerSymbolClass();
+                marker.Style = esriSimpleMarkerStyle.esriSMSCircle;
+                marker.Size = markerSize;
+                marker.Color = ParseColor(fillColor);
+                renderer.Symbol = (ISymbol)marker;
+                symbolType = "marker";
+            }
+            else if (shapeType == esriGeometryType.esriGeometryPolyline)
+            {
+                ISimpleLineSymbol line = new SimpleLineSymbolClass();
+                line.Style = esriSimpleLineStyle.esriSLSSolid;
+                line.Width = lineWidth;
+                line.Color = ParseColor(lineColor);
+                renderer.Symbol = (ISymbol)line;
+                symbolType = "line";
+            }
+            else if (shapeType == esriGeometryType.esriGeometryPolygon)
+            {
+                ISimpleFillSymbol fill = new SimpleFillSymbolClass();
+                fill.Style = esriSimpleFillStyle.esriSFSSolid;
+                fill.Color = ParseColor(fillColor);
+                ISimpleLineSymbol outline = new SimpleLineSymbolClass();
+                outline.Style = esriSimpleLineStyle.esriSLSSolid;
+                outline.Width = lineWidth;
+                outline.Color = ParseColor(outlineColor);
+                fill.Outline = outline;
+                renderer.Symbol = (ISymbol)fill;
+                symbolType = "fill";
+            }
+            else
+            {
+                throw new NotSupportedException("暂不支持该几何类型的单色符号: " + shapeType);
+            }
+
+            geoLayer.Renderer = (IFeatureRenderer)renderer;
+            ILayerEffects effects = geoLayer as ILayerEffects;
+            if (effects != null && effects.SupportsTransparency)
+                effects.Transparency = (short)transparency;
+            document.ActiveView.Refresh();
+            document.UpdateContents();
+            return new Dictionary<string, object>
+            {
+                { "layer", layer.Name },
+                { "renderer", "single-symbol" },
+                { "geometry_type", shapeType.ToString() },
+                { "symbol_type", symbolType },
+                { "fill_color", fillColor },
+                { "outline_color", outlineColor },
+                { "line_color", lineColor },
+                { "transparency", transparency },
+                { "source_data_modified", false }
+            };
+        }
+
+        private static object SetLayerLabels(IMxDocument document, IDictionary<string, object> args)
+        {
+            string layerId = Required(args, "layer");
+            ILayer layer = FindLayer(document.FocusMap, layerId).Layer;
+            IFeatureLayer featureLayer = layer as IFeatureLayer;
+            IGeoFeatureLayer geoLayer = layer as IGeoFeatureLayer;
+            if (featureLayer == null || geoLayer == null || featureLayer.FeatureClass == null)
+                throw new InvalidOperationException("该图层不是可标注的矢量图层: " + layerId);
+
+            bool enabled = JsonUtil.Bool(args, "enabled", true);
+            IAnnotateLayerPropertiesCollection annotations = geoLayer.AnnotationProperties;
+            annotations.Clear();
+            if (!enabled)
+            {
+                geoLayer.DisplayAnnotation = false;
+                document.ActiveView.Refresh();
+                document.UpdateContents();
+                return new Dictionary<string, object> { { "layer", layer.Name }, { "labels_visible", false } };
+            }
+
+            string fieldName = Required(args, "field");
+            int fieldIndex = featureLayer.FeatureClass.Fields.FindField(fieldName);
+            if (fieldIndex < 0)
+                throw new ArgumentException("图层中不存在字段: " + fieldName);
+            IField field = featureLayer.FeatureClass.Fields.get_Field(fieldIndex);
+            if (field.Name.IndexOf('[') >= 0 || field.Name.IndexOf(']') >= 0)
+                throw new ArgumentException("字段名包含不支持的方括号，无法安全生成标注表达式。");
+
+            double fontSize = Number(args, "font_size", 10.0, 4.0, 72.0, "font_size");
+            string color = JsonUtil.String(args, "color", "#333333").Trim();
+            ILabelEngineLayerProperties labelEngine = new LabelEngineLayerPropertiesClass();
+            labelEngine.Expression = "[" + field.Name + "]";
+            ITextSymbol textSymbol = new TextSymbolClass();
+            textSymbol.Size = fontSize;
+            textSymbol.Color = ParseColor(color);
+            labelEngine.Symbol = textSymbol;
+            IAnnotateLayerProperties properties = (IAnnotateLayerProperties)labelEngine;
+            annotations.Add(properties);
+            geoLayer.DisplayAnnotation = true;
+            document.ActiveView.Refresh();
+            document.UpdateContents();
+            return new Dictionary<string, object>
+            {
+                { "layer", layer.Name },
+                { "labels_visible", true },
+                { "field", field.Name },
+                { "font_size", fontSize },
+                { "color", color },
+                { "source_data_modified", false }
+            };
+        }
+
+        private static List<string> CustomColors(IDictionary<string, object> args)
+        {
+            List<string> colors = new List<string>();
+            object raw;
+            if (args == null || !args.TryGetValue("colors", out raw))
+                return colors;
+            foreach (object item in JsonUtil.AsList(raw))
+            {
+                if (item == null)
+                    continue;
+                string value = Convert.ToString(item, CultureInfo.InvariantCulture).Trim();
+                if (!String.IsNullOrEmpty(value))
+                    colors.Add(value);
+            }
+            return colors;
+        }
+
+        private static List<string> NamedColorRamp(string name)
+        {
+            switch ((name ?? "").Trim().ToLowerInvariant())
+            {
+                case "blue-red":
+                    return new List<string> { "#2166AC", "#F7F7F7", "#B2182B" };
+                case "spectral":
+                    return new List<string> { "#2B83BA", "#ABDDA4", "#FFFFBF", "#FDAE61", "#D7191C" };
+                case "terrain":
+                    return new List<string> { "#1A9850", "#FFFFBF", "#A6611A" };
+                case "viridis":
+                    return new List<string> { "#440154", "#31688E", "#35B779", "#FDE725" };
+                case "warm":
+                    return new List<string> { "#FFF7BC", "#F03B20" };
+                case "cool":
+                    return new List<string> { "#EDF8B1", "#2C7FB8" };
+                case "grayscale":
+                    return new List<string> { "#000000", "#FFFFFF" };
+                default:
+                    throw new ArgumentException("未知色带: " + name + "。可用 blue-red、spectral、terrain、viridis、warm、cool、grayscale，或传 colors。");
+            }
+        }
+
+        private static IColorRamp BuildColorRamp(IList<string> colors)
+        {
+            if (colors == null || colors.Count < 2)
+                throw new ArgumentException("色带至少需要 2 个颜色。");
+            if (colors.Count == 2)
+            {
+                IAlgorithmicColorRamp ramp = new AlgorithmicColorRampClass();
+                ramp.Algorithm = esriColorRampAlgorithm.esriCIELabAlgorithm;
+                ramp.FromColor = ParseColor(colors[0]);
+                ramp.ToColor = ParseColor(colors[1]);
+                ramp.Size = 255;
+                bool created;
+                ramp.CreateRamp(out created);
+                if (!created)
+                    throw new InvalidOperationException("创建双色色带失败。");
+                return ramp;
+            }
+
+            IMultiPartColorRamp multi = new MultiPartColorRampClass();
+            for (int i = 1; i < colors.Count; i++)
+            {
+                IAlgorithmicColorRamp segment = new AlgorithmicColorRampClass();
+                segment.Algorithm = esriColorRampAlgorithm.esriCIELabAlgorithm;
+                segment.FromColor = ParseColor(colors[i - 1]);
+                segment.ToColor = ParseColor(colors[i]);
+                segment.Size = 64;
+                bool created;
+                segment.CreateRamp(out created);
+                if (!created)
+                    throw new InvalidOperationException("创建分段色带失败。");
+                multi.AddRamp(segment);
+            }
+            IColorRamp result = (IColorRamp)multi;
+            result.Size = 255;
+            bool multiCreated;
+            result.CreateRamp(out multiCreated);
+            if (!multiCreated)
+                throw new InvalidOperationException("创建多段色带失败。");
+            return result;
+        }
+
+        private static IRgbColor ParseColor(string value)
+        {
+            string hex = (value ?? "").Trim();
+            if (hex.StartsWith("#", StringComparison.Ordinal))
+                hex = hex.Substring(1);
+            if (hex.Length == 3)
+                hex = new string(new[] { hex[0], hex[0], hex[1], hex[1], hex[2], hex[2] });
+            if (hex.Length != 6)
+                throw new ArgumentException("颜色必须是 #RRGGBB 或 #RGB: " + value);
+            int rgb;
+            if (!Int32.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out rgb))
+                throw new ArgumentException("颜色必须是十六进制: " + value);
+            IRgbColor color = new RgbColorClass();
+            color.Red = (rgb >> 16) & 255;
+            color.Green = (rgb >> 8) & 255;
+            color.Blue = rgb & 255;
+            return color;
+        }
+
+        private static double Number(IDictionary<string, object> args, string key, double fallback, double minimum, double maximum, string label)
+        {
+            object raw;
+            if (args == null || !args.TryGetValue(key, out raw) || raw == null)
+                return fallback;
+            double value;
+            if (!Double.TryParse(Convert.ToString(raw, CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out value))
+                throw new ArgumentException(label + " 必须是数字。");
+            if (value < minimum || value > maximum)
+                throw new ArgumentOutOfRangeException(label, label + " 必须在 " + minimum + "-" + maximum + " 之间。");
+            return value;
+        }
+
+        private static object SelectFeatures(IMxDocument document, IDictionary<string, object> args)        {
             string layer = Required(args, "layer");
             IFeatureLayer featureLayer = FindLayer(document.FocusMap, layer).Layer as IFeatureLayer;
             if (featureLayer == null)

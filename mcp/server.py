@@ -109,6 +109,88 @@ def set_layer_visibility(layer: str, visible: bool) -> dict[str, Any]:
 
 
 @mcp.tool()
+def set_raster_symbology(
+    layer: str,
+    color_ramp: str = "terrain",
+    colors: list[str] | None = None,
+    stretch_type: str = "min-max",
+    band_index: int = 0,
+    invert: bool = False,
+) -> dict[str, Any]:
+    """修改栅格图层的显示色带与拉伸，不修改源数据。把黑白单波段结果图改为彩色时优先使用。
+
+    color_ramp 可选 blue-red、spectral、terrain、viridis、warm、cool、grayscale；
+    colors 可传 2-8 个十六进制颜色来自定义色带，优先于 color_ramp；
+    stretch_type 可选 min-max、std-dev、histogram、none。
+    """
+    valid_ramps = {"blue-red", "spectral", "terrain", "viridis", "warm", "cool", "grayscale"}
+    if not colors and color_ramp not in valid_ramps:
+        raise ValueError(f"color_ramp 必须为 {sorted(valid_ramps)} 之一；如使用 colors 可忽略")
+    if colors is not None and not 2 <= len(colors) <= 8:
+        raise ValueError("colors 需要 2-8 个十六进制颜色")
+    if stretch_type not in {"min-max", "std-dev", "histogram", "none"}:
+        raise ValueError("stretch_type 必须为 min-max、std-dev、histogram 或 none")
+    return _execute("set_raster_symbology", {
+        "layer": layer,
+        "color_ramp": color_ramp,
+        "colors": colors,
+        "stretch_type": stretch_type,
+        "band_index": band_index,
+        "invert": invert,
+    })
+
+
+@mcp.tool()
+def set_vector_symbology(
+    layer: str,
+    fill_color: str = "#4E79A7",
+    outline_color: str = "#FFFFFF",
+    line_color: str = "#4E79A7",
+    line_width: float = 1.0,
+    marker_size: float = 6.0,
+    transparency: int = 0,
+) -> dict[str, Any]:
+    """把矢量图层设为单色符号，可改填充色、描边色、线宽、点大小和透明度；不修改源数据。"""
+    if not 0.1 <= line_width <= 20:
+        raise ValueError("line_width 必须在 0.1-20 之间")
+    if not 2 <= marker_size <= 50:
+        raise ValueError("marker_size 必须在 2-50 之间")
+    if not 0 <= transparency <= 100:
+        raise ValueError("transparency 必须在 0-100 之间")
+    return _execute("set_vector_symbology", {
+        "layer": layer,
+        "fill_color": fill_color,
+        "outline_color": outline_color,
+        "line_color": line_color,
+        "line_width": line_width,
+        "marker_size": marker_size,
+        "transparency": transparency,
+    })
+
+
+@mcp.tool()
+def set_layer_labels(
+    layer: str,
+    field: str = "",
+    enabled: bool = True,
+    font_size: float = 10.0,
+    color: str = "#333333",
+) -> dict[str, Any]:
+    """开启或关闭矢量图层标注，可按字段设置颜色和字号；不修改源数据。"""
+    if enabled and not field.strip():
+        raise ValueError("开启标注时必须提供 field")
+    if not 4 <= font_size <= 72:
+        raise ValueError("font_size 必须在 4-72 之间")
+    return _execute("set_layer_labels", {
+        "layer": layer,
+        "field": field,
+        "enabled": enabled,
+        "font_size": font_size,
+        "color": color,
+    })
+
+
+@mcp.tool()
 def select_features(layer: str, where_clause: str = "", selection_method: str = "new") -> dict[str, Any]:
     """按 ArcObjects SQL where 子句选择矢量要素。空条件选择全部；selection_method 可选 new/add/subtract。"""
     if selection_method not in {"new", "add", "subtract"}:
