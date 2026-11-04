@@ -19,6 +19,7 @@ namespace ArcMapAI
         private string _token;
         private int _port;
         private bool _stopping;
+        private DateTime _startedUtc;
 
         public static string DataDirectory
         {
@@ -62,7 +63,9 @@ namespace ArcMapAI
             }
             if (_listener == null)
                 throw new InvalidOperationException("本地 MCP 桥无法监听端口 47653-47662。", lastError);
+            _startedUtc = DateTime.UtcNow;
             WriteStateFile();
+            AppLog.Info("bridge", "started " + ArcMapAIInfo.DisplayVersion + " on 127.0.0.1:" + _port);
             Task.Run(() => ListenAsync());
         }
 
@@ -81,6 +84,8 @@ namespace ArcMapAI
                 }
             }
             catch { }
+            if (_listener != null)
+                AppLog.Info("bridge", "stopped");
         }
 
         private async Task ListenAsync()
@@ -97,7 +102,7 @@ namespace ArcMapAI
                 try { HandleContext(context); }
                 catch (Exception ex)
                 {
-                    Log(ex);
+                    AppLog.Error("http", ex);
                     try { WriteResponse(context.Response, 500, new Dictionary<string, object> { { "ok", false }, { "error", ex.Message } }); } catch { }
                 }
             }
@@ -117,7 +122,14 @@ namespace ArcMapAI
                 object info = ExecuteOnUi("get_map_info", new Dictionary<string, object>());
                 WriteResponse(context.Response, 200, new Dictionary<string, object>
                 {
-                    { "ok", true }, { "status", "ready" }, { "process_id", Process.GetCurrentProcess().Id }, { "arcmap", info }
+                    { "ok", true },
+                    { "status", "ready" },
+                    { "plugin_version", ArcMapAIInfo.Version },
+                    { "tool_count", ToolCatalog.CreateOpenAiTools().Count },
+                    { "started_at_utc", _startedUtc.ToString("o") },
+                    { "uptime_seconds", (int)(DateTime.UtcNow - _startedUtc).TotalSeconds },
+                    { "process_id", Process.GetCurrentProcess().Id },
+                    { "arcmap", info }
                 });
                 return;
             }
@@ -142,6 +154,7 @@ namespace ArcMapAI
                 }
                 catch (Exception ex)
                 {
+                    AppLog.Error("tool " + tool, ex);
                     WriteResponse(context.Response, 200, new Dictionary<string, object> { { "ok", false }, { "error", ex.GetBaseException().Message + (ex.Data.Contains("ArcMapAI.Stage") ? " [阶段: " + ex.Data["ArcMapAI.Stage"] + "]" : "") } });
                 }
                 return;
@@ -171,6 +184,8 @@ namespace ArcMapAI
                 { "host", "127.0.0.1" },
                 { "port", _port },
                 { "token", _token },
+                { "version", ArcMapAIInfo.Version },
+                { "started_at_utc", _startedUtc.ToString("o") },
                 { "process_id", Process.GetCurrentProcess().Id },
                 { "pid_file", "bridge.json" }
             };
@@ -203,12 +218,7 @@ namespace ArcMapAI
 
         private static void Log(Exception ex)
         {
-            try
-            {
-                Directory.CreateDirectory(DataDirectory);
-                File.AppendAllText(Path.Combine(DataDirectory, "bridge.log"), DateTime.Now.ToString("s") + " " + ex + Environment.NewLine, Encoding.UTF8);
-            }
-            catch { }
+            AppLog.Error("bridge", ex);
         }
     }
 }

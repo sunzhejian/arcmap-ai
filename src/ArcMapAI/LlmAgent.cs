@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace ArcMapAI
 {
-    internal sealed class LlmAgent
+    internal sealed class LlmAgent : IDisposable
     {
         private readonly List<Dictionary<string, object>> _messages = new List<Dictionary<string, object>>();
         private readonly HttpClient _http = new HttpClient();
@@ -163,6 +163,12 @@ namespace ArcMapAI
         private static string Truncate(string value, int max)
         {
             return String.IsNullOrEmpty(value) || value.Length <= max ? value : value.Substring(0, max) + "…";
+        }
+
+        public void Dispose()
+        {
+            try { _http.CancelPendingRequests(); } catch { }
+            _http.Dispose();
         }
     }
 }

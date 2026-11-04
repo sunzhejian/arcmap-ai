@@ -4,7 +4,20 @@
 
 ## [Unreleased]
 
-- 按开发计划推进 v0.10.1 稳定性验收、版本诊断和测试资产。
+### Added
+
+- 面板标题旁显示插件版本。
+- `/health` 返回插件版本、工具数、启动时间和运行时长；`get_map_info` 返回插件版本。
+- 日志统一写入 `%LOCALAPPDATA%\ArcMapAI\logs\arcmap-ai.log`，1 MB 轮转，最多保留 3 份。
+- `build.py` 自动探测 ArcGIS 安装目录、GAC 中的 ArcObjects 版本和 MSBuild；支持环境变量和命令行覆盖。
+- 构建时校验 `ArcMapAIInfo.cs`、`Config.esriaddinx` 和插件包版本一致。
+- `install.py` 提供 status/install/rollback，校验 AddInID、包结构、SHA256，并自动备份上一版。
+- 新增 144 项 C# 核心逻辑断言、6 项 Python 交付测试和 Windows GitHub Actions。
+
+### Fixed
+
+- 面板销毁时取消进行中的模型 HTTP 请求并释放 HttpClient，避免关闭 ArcMap 后残留无窗口进程（待实机复验）。
+- 安装器进程检测改为大小写不敏感，避免 ArcMap 运行时误判为未运行。
 
 ## [0.10.0] - 2026-11-04
 

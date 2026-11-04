@@ -1,0 +1,191 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using ArcMapAI;
+
+namespace CoreTests
+{
+    internal static class Program
+    {
+        private static int _passed;
+
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            try
+            {
+                TestQuickCommands();
+                TestCommandSorting();
+                TestColorParsing();
+                TestClassificationBreaks();
+                TestGuidelines();
+                TestJsonRoundTrip();
+                TestImageAttachment();
+                Console.WriteLine("CORE_TESTS_OK " + _passed);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("CORE_TESTS_FAILED " + ex);
+                return 1;
+            }
+        }
+
+        private static void TestQuickCommands()
+        {
+            Assert(QuickCommands.All.Length == 17, "快捷指令数量应为 17");
+            HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (QuickCommand command in QuickCommands.All)
+            {
+                Assert(!String.IsNullOrWhiteSpace(command.Id), "指令 ID 不能为空");
+                Assert(ids.Add(command.Id), "指令 ID 必须唯一: " + command.Id);
+                Assert(!String.IsNullOrWhiteSpace(command.SortInitial), "缺少首字母: " + command.Id);
+                Assert(!String.IsNullOrWhiteSpace(command.Title), "缺少标题: " + command.Id);
+                Assert(!String.IsNullOrWhiteSpace(command.Prompt), "缺少提示词: " + command.Id);
+            }
+            QuickCommand raster = Array.Find(QuickCommands.All, delegate(QuickCommand c) { return c.Id == "raster-symbology"; });
+            Assert(raster != null, "缺少栅格配色指令");
+            Assert(raster.Matches("黑白"), "栅格配色应能匹配中文关键词");
+            Assert(raster.Matches("色带"), "栅格配色应能匹配色带关键词");
+            Assert(raster.Matches("RASTER"), "指令匹配应忽略大小写");
+            Pass();
+        }
+
+        private static void TestCommandSorting()
+        {
+            Dictionary<string, int> counts = new Dictionary<string, int>
+            {
+                { "layer-list", 5 },
+                { "full-extent", 2 }
+            };
+            List<QuickCommand> byFrequency = QuickCommandSorter.Sort(QuickCommands.All, false,
+                delegate(string id) { int value; return counts.TryGetValue(id, out value) ? value : 0; },
+                delegate(string id) { return id == "layer-list" ? 100L : 0L; });
+            Assert(byFrequency[0].Id == "layer-list", "高频指令应排在第一");
+            Assert(byFrequency[1].Id == "full-extent", "第二高频指令应排在第二");
+
+            List<QuickCommand> byInitial = QuickCommandSorter.Sort(QuickCommands.All, true,
+                delegate(string id) { return 0; }, delegate(string id) { return 0L; });
+            string previous = "";
+            foreach (QuickCommand command in byInitial)
+            {
+                int comparison = String.Compare(previous, command.SortInitial, StringComparison.OrdinalIgnoreCase);
+                Assert(previous == "" || comparison <= 0, "首字母排序不单调");
+                previous = command.SortInitial;
+            }
+            Pass();
+        }
+
+        private static void TestColorParsing()
+        {
+            Assert(CartographyMath.ParseHexRgb("#2166AC") == 0x2166AC, "#RRGGBB 解析错误");
+            Assert(CartographyMath.ParseHexRgb("#abc") == 0xAABBCC, "#RGB 解析错误");
+            Assert(CartographyMath.ParseHexRgb("4E79A7") == 0x4E79A7, "无 # 颜色解析错误");
+            ExpectFailure(delegate { CartographyMath.ParseHexRgb("red"); }, "非法颜色应抛错");
+            ExpectFailure(delegate { CartographyMath.ParseHexRgb("#12345"); }, "短颜色应抛错");
+            Pass();
+        }
+
+        private static void TestClassificationBreaks()
+        {
+            double[] values = { 1, 3, 5, 7, 9 };
+            double[] equal = CartographyMath.EqualIntervalBreaks(values, 4);
+            Assert(equal.Length == 5, "等间距分级数量错误");
+            AssertClose(equal[0], 1, "等间距最小值");
+            AssertClose(equal[4], 9, "等间距最大值");
+            AssertClose(equal[1], 3, "等间距第一断点");
+
+            double[] ten = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
+            double[] quantile = CartographyMath.QuantileBreaks(ten, 4);
+            Assert(quantile.Length == 5, "分位数分级数量错误");
+            AssertClose(quantile[0], 1, "分位数最小值");
+            AssertClose(quantile[1], 3, "分位数第一断点");
+            AssertClose(quantile[2], 6, "分位数第二断点");
+            AssertClose(quantile[3], 8, "分位数第三断点");
+            AssertClose(quantile[4], 10, "分位数最大值");
+            for (int i = 1; i < quantile.Length; i++)
+                Assert(quantile[i] > quantile[i - 1], "分位断点必须递增");
+
+            ExpectFailure(delegate { CartographyMath.EqualIntervalBreaks(new[] { 2.0, 2.0 }, 3); }, "相同值应抛错");
+            ExpectFailure(delegate { CartographyMath.QuantileBreaks(new[] { 1.0 }, 3); }, "单值应抛错");
+            Pass();
+        }
+
+        private static void TestGuidelines()
+        {
+            Dictionary<string, object> snapshot = CartographyGuidelines.Snapshot() as Dictionary<string, object>;
+            Assert(snapshot != null, "制图准则必须返回对象");
+            Assert(Convert.ToString(snapshot["version"]) == "1.0", "制图准则版本错误");
+            Assert(snapshot.ContainsKey("color_rules"), "缺少配色规则");
+            Assert(snapshot.ContainsKey("classification_rules"), "缺少分级规则");
+            Assert(snapshot.ContainsKey("checklist"), "缺少检查表");
+            string json = JsonUtil.Serialize(snapshot);
+            Assert(json.Contains("ColorBrewer") && json.Contains("USGS"), "准则来源未序列化");
+            Pass();
+        }
+
+        private static void TestJsonRoundTrip()
+        {
+            Dictionary<string, object> payload = new Dictionary<string, object>
+            {
+                { "layer", "测试图层" },
+                { "enabled", true },
+                { "count", 3 }
+            };
+            string json = JsonUtil.Serialize(payload);
+            Dictionary<string, object> parsed = JsonUtil.Object(json);
+            Assert(JsonUtil.String(parsed, "layer", "") == "测试图层", "中文字段 JSON 往返错误");
+            Assert(JsonUtil.Bool(parsed, "enabled", false), "布尔字段 JSON 往返错误");
+            Assert(JsonUtil.Int(parsed, "count", 0) == 3, "整数字段 JSON 往返错误");
+            Pass();
+        }
+
+        private static void TestImageAttachment()
+        {
+            using (Bitmap source = new Bitmap(2000, 1000, PixelFormat.Format24bppRgb))
+            {
+                using (Graphics graphics = Graphics.FromImage(source))
+                    graphics.Clear(Color.FromArgb(30, 100, 180));
+                ChatImageAttachment attachment = ChatImageAttachment.FromImage(source);
+                Assert(attachment != null, "图片转换失败");
+                Assert(attachment.Width == 1600 && attachment.Height == 800, "图片应缩放到最长边 1600");
+                Assert(attachment.DataUrl.StartsWith("data:image/jpeg;base64,", StringComparison.Ordinal), "图片 MIME 前缀错误");
+                Assert(attachment.JpegBytes.Length > 100, "JPEG 输出为空");
+                Assert(attachment.JpegBytes[0] == 0xFF && attachment.JpegBytes[1] == 0xD8, "JPEG 文件头错误");
+            }
+            Pass();
+        }
+
+        private static void ExpectFailure(Action action, string message)
+        {
+            try
+            {
+                action();
+            }
+            catch
+            {
+                _passed++;
+                return;
+            }
+            throw new Exception(message);
+        }
+
+        private static void AssertClose(double actual, double expected, string message)
+        {
+            Assert(Math.Abs(actual - expected) < 0.000001, message + "，实际 " + actual + "，期望 " + expected);
+        }
+
+        private static void Assert(bool condition, string message)
+        {
+            if (!condition)
+                throw new Exception(message);
+            _passed++;
+        }
+
+        private static void Pass()
+        {
+            Console.WriteLine("  ok " + (_passed));
+        }
+    }
+}

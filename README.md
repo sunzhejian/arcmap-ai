@@ -66,15 +66,23 @@ flowchart LR
 
 项目默认引用：
 
-- ArcGIS Desktop 安装目录：`E:\ArcGIS\Desktop10.8\`
-- ArcObjects PIA：GAC 中 `10.9.0.0` 版本
+- ArcGIS Desktop 安装目录：自动从 `ARCGIS_DESKTOP_DIR`、注册表或常见安装路径探测
+- ArcObjects PIA：自动从 GAC 选择可用版本
 
-不同机器的安装路径和 PIA 版本可能不同。修改 `src/ArcMapAI/ArcMapAI.csproj` 顶部的 `ArcGisDesktopDir`、`ArcObjectsGacRoot`、`ArcObjectsVersion`，或通过 MSBuild 参数覆盖；`build.py` 顶部的校验路径也需同步。
+自动探测顺序：
+
+1. 命令行参数 `--arcgis-dir` / `--gac-root`
+2. 环境变量 `ARCGIS_DESKTOP_DIR`、`ARCOBJECTS_GAC_ROOT`、`ARCOBJECTS_VERSION`、`ARCOBJECTS_TOKEN`
+3. ArcGIS 注册表安装目录
+4. `C:\Program Files (x86)\ArcGIS\Desktop10.8` 等常见路径
+
+不再需要修改源码中的本机路径。`build.py` 会校验 `ArcMapAIInfo.cs` 与 `Config.esriaddinx` 的版本一致，并输出安装包 SHA256。
 
 ## 构建与安装
 
 ```powershell
 python build.py
+python test.py
 ```
 
 成功后生成：
@@ -83,7 +91,25 @@ python build.py
 dist/ArcMapAI.esriAddIn
 ```
 
-关闭 ArcMap，然后双击该文件安装，或使用 ArcGIS Add-In Manager 安装。重新启动 ArcMap 后，在工具栏打开 **ArcMap AI** 面板。已安装插件位于当前用户的 ArcGIS Add-Ins 目录中。
+更新安装前请关闭 ArcMap：
+
+```powershell
+python install.py status
+python install.py install --dry-run
+python install.py install
+python install.py rollback
+```
+
+- `install.py` 会把上一版备份到 `%LOCALAPPDATA%\ArcMapAI\backups`。
+- 安装和回滚都会做结构、AddInID、SHA256 校验。
+- ArcMap 正在运行时安装脚本会拒绝覆盖。
+- 首次安装也可双击 `dist/ArcMapAI.esriAddIn` 或使用 ArcGIS Add-In Manager。
+- 重新启动 ArcMap 后，在工具栏打开 **ArcMap AI** 面板；标题旁会显示当前版本号。
+
+运行诊断：
+
+- 桥健康接口：`GET http://127.0.0.1:<port>/health`，返回插件版本、工具数、运行时长和地图状态。
+- 日志：`%LOCALAPPDATA%\ArcMapAI\logs\arcmap-ai.log`，按 1 MB 自动轮转，最多保留 3 份。
 
 ## 配置模型
 
@@ -128,12 +154,20 @@ MCP 客户端配置示例（把路径替换为本机绝对路径）：
 ## 测试
 
 ```powershell
+# 不依赖 ArcMap 的 C# 核心逻辑测试
+python test.py
+
+# 构建脚本和安装器的 Python 测试
+python -m unittest discover -s tests -p "test_*.py" -v
+
 cd mcp
 .venv\Scripts\python.exe smoke_test.py
 .venv\Scripts\python.exe integration_test.py
 .venv\Scripts\python.exe live_test.py
 ```
 
+- `test.py`：颜色解析、分级断点、指令排序、制图准则、JSON 和图片压缩。
+- `tests/test_install.py`：安装包结构、AddInID、版本一致性和 ArcMap 进程检测。
 - `smoke_test.py`：MCP stdio 协议与工具发现。
 - `integration_test.py`：MCP 到模拟 HTTP 桥的集成测试，不启动 ArcMap。
 - `live_test.py`：真实 ArcMap 测试。会修改当前内存中的地图；当文档已有图层时会跳过修改。建议在空白 MXD 中运行。

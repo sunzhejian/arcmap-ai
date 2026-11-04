@@ -6,11 +6,6 @@ namespace ArcMapAI
 {
     public class AiBridgeExtension : Extension
     {
-        private static string LogFile
-        {
-            get { return System.IO.Path.Combine(BridgeServer.DataDirectory, "startup.log"); }
-        }
-
         public static BridgeServer Server { get; private set; }
 
         // The dockable window owns the UI dispatcher. No listener or Windows control
@@ -31,8 +26,8 @@ namespace ArcMapAI
             catch (Exception ex)
             {
                 try { server.Stop(); } catch { }
-                Log(ex);
-                MessageBox.Show("ArcMap AI 本地桥启动失败：\n" + ex.GetBaseException().Message + "\n\n请查看日志：\n" + LogFile, "ArcMap AI", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                AppLog.Error("bridge-startup", ex);
+                MessageBox.Show("ArcMap AI 本地桥启动失败：\n" + ex.GetBaseException().Message + "\n\n请查看日志：\n" + AppLog.LogFile, "ArcMap AI", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return false;
             }
         }
@@ -48,16 +43,6 @@ namespace ArcMapAI
         {
             StopBridge();
             base.OnShutdown();
-        }
-
-        private static void Log(Exception ex)
-        {
-            try
-            {
-                System.IO.Directory.CreateDirectory(BridgeServer.DataDirectory);
-                System.IO.File.AppendAllText(LogFile, DateTime.Now.ToString("s") + " " + ex + Environment.NewLine);
-            }
-            catch { }
         }
     }
 }

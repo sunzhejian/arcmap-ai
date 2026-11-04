@@ -78,8 +78,11 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Config.Designer.cs" />
+    <Compile Include="ArcMapAIInfo.cs" />
+    <Compile Include="AppLog.cs" />
     <Compile Include="JsonUtil.cs" />
     <Compile Include="CartographyGuidelines.cs" />
+    <Compile Include="CartographyMath.cs" />
     <Compile Include="ToolCatalog.cs" />
     <Compile Include="MapToolExecutor.cs" />
     <Compile Include="BridgeServer.cs" />
@@ -88,6 +91,7 @@
     <Compile Include="LlmAgent.cs" />
     <Compile Include="ChatImageAttachment.cs" />
     <Compile Include="QuickCommands.cs" />
+    <Compile Include="QuickCommandSorter.cs" />
     <Compile Include="QuickCommandUsage.cs" />
     <Compile Include="AiChatControl.cs" />
     <Compile Include="SettingsForm.cs" />

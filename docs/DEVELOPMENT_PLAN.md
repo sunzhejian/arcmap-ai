@@ -295,7 +295,7 @@
 - 发布使用语义化版本和 `vX.Y.Z` 注释标签；标签只在 L2/L3 验收通过后创建。
 - `.esriAddIn`、源码 ZIP、截图、日志、虚拟环境不进入 Git；二进制发布物放 GitHub Release。
 - 每个 Release 附 `SHA256SUMS.txt` 和发布说明；失败时按上一版标签与安装包回滚。
-- 需要 ArcObjects 的测试无法在托管 CI 执行；GitHub Actions 只覆盖 MCP 协议和模拟桥，实机回归在固定 ArcMap 测试机完成。
+- 需要 ArcObjects 的测试无法在托管 CI 执行；GitHub Actions 覆盖 MCP 协议、模拟桥和纯 C# 核心逻辑测试，实机回归在固定 ArcMap 测试机完成。
 
 ### 7.2 版本发布
 

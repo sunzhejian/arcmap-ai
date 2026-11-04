@@ -78,6 +78,7 @@ namespace ArcMapAI
             return new Dictionary<string, object>
             {
                 { "document", documentInfo == null ? "" : documentInfo.Path },
+                { "plugin_version", ArcMapAIInfo.Version },
                 { "active_view", view is IPageLayout ? "layout" : "data" },
                 { "map_name", map.Name },
                 { "layer_count_including_groups", GetLayers(map).Count },
@@ -454,8 +455,8 @@ namespace ArcMapAI
             if (fieldValues[0] == fieldValues[fieldValues.Count - 1])
                 throw new InvalidOperationException("字段所有值都相同，无法分级。");
             double[] breaks = method == "equal-interval"
-                ? EqualIntervalBreaks(fieldValues, classCount)
-                : QuantileBreaks(fieldValues, classCount);
+                ? CartographyMath.EqualIntervalBreaks(fieldValues, classCount)
+                : CartographyMath.QuantileBreaks(fieldValues, classCount);
             int actualClasses = breaks.Length - 1;
             if (actualClasses < 1)
                 throw new InvalidOperationException("字段无法生成有效分级。");
@@ -832,37 +833,8 @@ namespace ArcMapAI
             throw new NotSupportedException("暂不支持该几何类型的专题配色: " + shapeType);
         }
 
-        private static double[] EqualIntervalBreaks(IList<double> sortedValues, int classCount)
+        private static bool IsNumericField(IField field)
         {
-            double minimum = sortedValues[0];
-            double maximum = sortedValues[sortedValues.Count - 1];
-            double range = maximum - minimum;
-            double[] breaks = new double[classCount + 1];
-            breaks[0] = minimum;
-            for (int i = 1; i <= classCount; i++)
-                breaks[i] = minimum + range * i / classCount;
-            breaks[classCount] = maximum;
-            return breaks;
-        }
-
-        private static double[] QuantileBreaks(IList<double> sortedValues, int classCount)
-        {
-            List<double> breaks = new List<double>();
-            breaks.Add(sortedValues[0]);
-            for (int i = 1; i < classCount; i++)
-            {
-                int index = (int)Math.Floor((double)i * sortedValues.Count / classCount);
-                if (index >= sortedValues.Count)
-                    index = sortedValues.Count - 1;
-                double candidate = sortedValues[index];
-                if (candidate > breaks[breaks.Count - 1] && candidate < sortedValues[sortedValues.Count - 1])
-                    breaks.Add(candidate);
-            }
-            breaks.Add(sortedValues[sortedValues.Count - 1]);
-            return breaks.ToArray();
-        }
-
-        private static bool IsNumericField(IField field)        {
             esriFieldType type = field.Type;
             return type == esriFieldType.esriFieldTypeSmallInteger ||
                 type == esriFieldType.esriFieldTypeInteger ||
@@ -1027,16 +999,7 @@ namespace ArcMapAI
 
         private static IRgbColor ParseColor(string value)
         {
-            string hex = (value ?? "").Trim();
-            if (hex.StartsWith("#", StringComparison.Ordinal))
-                hex = hex.Substring(1);
-            if (hex.Length == 3)
-                hex = new string(new[] { hex[0], hex[0], hex[1], hex[1], hex[2], hex[2] });
-            if (hex.Length != 6)
-                throw new ArgumentException("颜色必须是 #RRGGBB 或 #RGB: " + value);
-            int rgb;
-            if (!Int32.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out rgb))
-                throw new ArgumentException("颜色必须是十六进制: " + value);
+            int rgb = CartographyMath.ParseHexRgb(value);
             IRgbColor color = new RgbColorClass();
             color.Red = (rgb >> 16) & 255;
             color.Green = (rgb >> 8) & 255;

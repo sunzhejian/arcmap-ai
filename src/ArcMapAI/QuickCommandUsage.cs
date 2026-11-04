@@ -100,43 +100,7 @@ namespace ArcMapAI
 
         public List<QuickCommand> Sort(IEnumerable<QuickCommand> commands)
         {
-            List<QuickCommand> list = new List<QuickCommand>();
-            if (commands != null)
-            {
-                foreach (QuickCommand command in commands)
-                    list.Add(command);
-            }
-            Dictionary<string, int> originalOrder = new Dictionary<string, int>();
-            for (int index = 0; index < list.Count; index++)
-                originalOrder[list[index].Id] = index;
-
-            if (IsInitialSort)
-            {
-                list.Sort(delegate(QuickCommand left, QuickCommand right)
-                {
-                    int comparison = String.Compare(left.SortInitial, right.SortInitial, StringComparison.OrdinalIgnoreCase);
-                    if (comparison != 0)
-                        return comparison;
-                    comparison = String.Compare(left.Title, right.Title, StringComparison.CurrentCulture);
-                    if (comparison != 0)
-                        return comparison;
-                    return originalOrder[left.Id].CompareTo(originalOrder[right.Id]);
-                });
-            }
-            else
-            {
-                list.Sort(delegate(QuickCommand left, QuickCommand right)
-                {
-                    int comparison = GetUseCount(right.Id).CompareTo(GetUseCount(left.Id));
-                    if (comparison != 0)
-                        return comparison;
-                    comparison = GetLastUsed(right.Id).CompareTo(GetLastUsed(left.Id));
-                    if (comparison != 0)
-                        return comparison;
-                    return originalOrder[left.Id].CompareTo(originalOrder[right.Id]);
-                });
-            }
-            return list;
+            return QuickCommandSorter.Sort(commands, IsInitialSort, GetUseCount, GetLastUsed);
         }
 
         public bool RecordUse(string commandId)

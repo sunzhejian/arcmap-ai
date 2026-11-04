@@ -1,6 +1,8 @@
 # 构建产物
 src/ArcMapAI/bin/
 src/ArcMapAI/obj/
+tests/CoreTests/bin/
+tests/CoreTests/obj/
 dist/
 *.esriAddIn
 *.suo

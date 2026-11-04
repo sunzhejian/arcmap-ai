@@ -34,6 +34,7 @@ namespace ArcMapAI
         private int _resizeStartHeight;
         private bool _loadingModels;
         private bool _settingInput;
+        private bool _disposing;
         private CancellationTokenSource _cancellation;
 
         public AiChatControl()
@@ -75,6 +76,14 @@ namespace ArcMapAI
                 Location = new Point(12, 11)
             };
             header.Controls.Add(title);
+            Label versionLabel = new Label
+            {
+                Text = ArcMapAIInfo.DisplayVersion,
+                AutoSize = true,
+                ForeColor = Color.DimGray,
+                Location = new Point(116, 15)
+            };
+            header.Controls.Add(versionLabel);
             Button settings = MakeHeaderButton("设置");
             settings.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             settings.Location = new Point(header.Width - 64, 7);
@@ -742,17 +751,29 @@ namespace ArcMapAI
                 AppendMessage("ArcMap AI", answer, Color.FromArgb(35, 46, 62));
                 _status.Text = "完成";
             }
+            catch (OperationCanceledException)
+            {
+                if (!_disposing)
+                    _status.Text = "已取消";
+            }
             catch (Exception ex)
             {
-                AppendMessage("错误", ex.GetBaseException().Message, Color.FromArgb(180, 45, 45));
-                _status.Text = "失败";
+                if (!_disposing)
+                {
+                    AppendMessage("错误", ex.GetBaseException().Message, Color.FromArgb(180, 45, 45));
+                    _status.Text = "失败";
+                }
             }
             finally
             {
-                if (_cancellation != null) _cancellation.Dispose();
+                if (_cancellation != null)
+                    _cancellation.Dispose();
                 _cancellation = null;
-                SetBusy(false);
-                _input.Focus();
+                if (!_disposing)
+                {
+                    SetBusy(false);
+                    _input.Focus();
+                }
             }
         }
 
@@ -762,6 +783,23 @@ namespace ArcMapAI
             _input.ReadOnly = busy;
             _removeImage.Enabled = !busy;
             if (busy) _status.Text = "正在处理…";
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _disposing = true;
+                CancellationTokenSource cancellation = _cancellation;
+                _cancellation = null;
+                if (cancellation != null)
+                {
+                    try { cancellation.Cancel(); } catch { }
+                    try { cancellation.Dispose(); } catch { }
+                }
+                try { _agent.Dispose(); } catch { }
+            }
+            base.Dispose(disposing);
         }
 
         private void AppendMessage(string role, string text, Color color)
