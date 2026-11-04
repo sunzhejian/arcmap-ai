@@ -259,6 +259,31 @@ def set_layer_labels(
 
 
 @mcp.tool()
+def compose_map_layout(
+    title: str = "",
+    source: str = "",
+    legend_title: str = "图例",
+    add_legend: bool = True,
+    add_scale_bar: bool = True,
+    add_north_arrow: bool = True,
+    switch_to_layout: bool = True,
+) -> dict[str, Any]:
+    """在当前 PageLayout 添加标题、图例、比例尺、指北针和来源说明，可切换到布局视图。
+
+    布局中必须已有当前地图的数据框。重跑会替换同名 ArcMapAI 元素，不修改源数据。
+    """
+    return _execute("compose_map_layout", {
+        "title": title,
+        "source": source,
+        "legend_title": legend_title,
+        "add_legend": add_legend,
+        "add_scale_bar": add_scale_bar,
+        "add_north_arrow": add_north_arrow,
+        "switch_to_layout": switch_to_layout,
+    })
+
+
+@mcp.tool()
 def select_features(layer: str, where_clause: str = "", selection_method: str = "new") -> dict[str, Any]:
     """按 ArcObjects SQL where 子句选择矢量要素。空条件选择全部；selection_method 可选 new/add/subtract。"""
     if selection_method not in {"new", "add", "subtract"}:

@@ -17,15 +17,21 @@ namespace ArcMapAI
         private readonly LlmAgent _agent = new LlmAgent();
         private readonly ComboBox _modelSelector = new ComboBox();
         private readonly ListBox _commandList = new ListBox();
+        private readonly Label _commandResizeHandle = new Label();
         private readonly QuickCommandUsage _commandUsage = QuickCommandUsage.Load();
         private readonly Button _sortModeButton = new Button();
         private readonly Panel _imageBar = new Panel();
         private readonly PictureBox _imagePreview = new PictureBox();
         private readonly Label _imageInfo = new Label();
         private readonly Button _removeImage = new Button();
+        private const int CommandResizeHandleHeight = 14;
         private TableLayoutPanel _rootLayout;
         private RowStyle _imageRowStyle;
         private ChatImageAttachment _attachedImage;
+        private bool _resizingCommandList;
+        private int _commandListBottom;
+        private int _resizeStartCursorY;
+        private int _resizeStartHeight;
         private bool _loadingModels;
         private bool _settingInput;
         private CancellationTokenSource _cancellation;
@@ -237,6 +243,20 @@ namespace ArcMapAI
             _commandList.KeyDown += CommandListKeyDown;
             _commandList.Leave += CommandListLeave;
             Controls.Add(_commandList);
+
+            _commandResizeHandle.Visible = false;
+            _commandResizeHandle.Height = CommandResizeHandleHeight;
+            _commandResizeHandle.Text = "↕ 拖动调整高度";
+            _commandResizeHandle.TextAlign = ContentAlignment.MiddleCenter;
+            _commandResizeHandle.Font = new Font(Font.FontFamily, 7.5F);
+            _commandResizeHandle.ForeColor = Color.DimGray;
+            _commandResizeHandle.BackColor = Color.FromArgb(245, 247, 250);
+            _commandResizeHandle.Cursor = Cursors.SizeNS;
+            _commandResizeHandle.MouseDown += CommandResizeHandleMouseDown;
+            _commandResizeHandle.MouseMove += CommandResizeHandleMouseMove;
+            _commandResizeHandle.MouseUp += CommandResizeHandleMouseUp;
+            Controls.Add(_commandResizeHandle);
+            _commandResizeHandle.BringToFront();
             _commandList.BringToFront();
         }
 
@@ -274,12 +294,14 @@ namespace ArcMapAI
             if (_commandList.Items.Count > 0)
                 _commandList.SelectedIndex = 0;
 
-            int rows = Math.Min(6, _commandList.Items.Count);
-            int height = rows * _commandList.ItemHeight + 2;
             int inputTop = PointToClient(_input.PointToScreen(Point.Empty)).Y;
-            _commandList.SetBounds(8, Math.Max(4, inputTop - height - 4),
-                Math.Max(220, ClientSize.Width - 16), height);
+            int availableHeight = Math.Max(_commandList.ItemHeight + 2, inputTop - 4 - CommandResizeHandleHeight);
+            int maximumRows = Math.Max(1, availableHeight / _commandList.ItemHeight);
+            int rows = Math.Min(Math.Min(_commandUsage.PopupRows, _commandList.Items.Count), maximumRows);
+            rows = Math.Max(1, rows);
+            _commandList.Height = rows * _commandList.ItemHeight + 2;
             _commandList.Visible = true;
+            PositionCommandSuggestions();
             _commandList.BringToFront();
         }
 
@@ -288,14 +310,75 @@ namespace ArcMapAI
             if (_commandList == null || !_commandList.Visible)
                 return;
             int inputTop = PointToClient(_input.PointToScreen(Point.Empty)).Y;
-            _commandList.SetBounds(8, Math.Max(4, inputTop - _commandList.Height - 4),
-                Math.Max(220, ClientSize.Width - 16), _commandList.Height);
+            _commandListBottom = Math.Max(CommandResizeHandleHeight + 12, inputTop - 4);
+            int maximumHeight = Math.Max(_commandList.ItemHeight + 2,
+                _commandListBottom - 8 - CommandResizeHandleHeight);
+            int maximumByItems = Math.Min(_commandList.Items.Count, QuickCommandUsage.MaximumPopupRows) * _commandList.ItemHeight + 2;
+            if (maximumByItems < _commandList.ItemHeight + 2)
+                maximumByItems = _commandList.ItemHeight + 2;
+            int minimumHeight = Math.Max(1, Math.Min(2, _commandList.Items.Count)) * _commandList.ItemHeight + 2;
+            int height = Math.Max(minimumHeight, Math.Min(_commandList.Height, Math.Min(maximumHeight, maximumByItems)));
+            _commandList.SetBounds(8, _commandListBottom - height,
+                Math.Max(220, ClientSize.Width - 16), height);
+            UpdateCommandResizeHandle();
+        }
+
+        private void UpdateCommandResizeHandle()
+        {
+            bool show = _commandList.Visible && _commandList.Items.Count > 2;
+            _commandResizeHandle.Visible = show;
+            if (!show)
+                return;
+            _commandResizeHandle.SetBounds(_commandList.Left,
+                Math.Max(2, _commandList.Top - CommandResizeHandleHeight),
+                _commandList.Width, CommandResizeHandleHeight);
+            _commandResizeHandle.BringToFront();
         }
 
         private void HideCommandSuggestions()
         {
             if (_commandList != null)
                 _commandList.Visible = false;
+            if (_commandResizeHandle != null)
+                _commandResizeHandle.Visible = false;
+        }
+
+        private void CommandResizeHandleMouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left || _commandList.Items.Count < 3)
+                return;
+            _resizingCommandList = true;
+            _resizeStartCursorY = Cursor.Position.Y;
+            _resizeStartHeight = _commandList.Height;
+            _commandResizeHandle.Capture = true;
+        }
+
+        private void CommandResizeHandleMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_resizingCommandList)
+                return;
+            int maximumByItems = Math.Min(_commandList.Items.Count, QuickCommandUsage.MaximumPopupRows) * _commandList.ItemHeight + 2;
+            int maximumBySpace = Math.Max(_commandList.ItemHeight + 2,
+                _commandListBottom - 8 - CommandResizeHandleHeight);
+            int maximum = Math.Min(maximumByItems, maximumBySpace);
+            int minimum = Math.Max(1, Math.Min(2, _commandList.Items.Count)) * _commandList.ItemHeight + 2;
+            int height = _resizeStartHeight + (_resizeStartCursorY - Cursor.Position.Y);
+            height = Math.Max(minimum, Math.Min(maximum, height));
+            _commandList.Height = height;
+            _commandList.Top = _commandListBottom - height;
+            UpdateCommandResizeHandle();
+        }
+
+        private void CommandResizeHandleMouseUp(object sender, MouseEventArgs e)
+        {
+            if (!_resizingCommandList)
+                return;
+            _resizingCommandList = false;
+            _commandResizeHandle.Capture = false;
+            int rows = Math.Max(1, (_commandList.Height - 2) / _commandList.ItemHeight);
+            _commandUsage.SetPopupRows(rows);
+            _status.Text = "指令列表高度已保存，可继续拖动调整";
+            _input.Focus();
         }
 
         private bool TryAttachClipboardImage()
@@ -409,6 +492,8 @@ namespace ArcMapAI
             {
                 BeginInvoke(new MethodInvoker(delegate
                 {
+                    if (_resizingCommandList)
+                        return;
                     if (_commandList.Visible && !_input.Focused && !_commandList.ContainsFocus)
                         HideCommandSuggestions();
                 }));
@@ -497,6 +582,8 @@ namespace ArcMapAI
             {
                 BeginInvoke(new MethodInvoker(delegate
                 {
+                    if (_resizingCommandList)
+                        return;
                     if (_commandList.Visible && !_input.Focused && !_commandList.ContainsFocus)
                         HideCommandSuggestions();
                 }));

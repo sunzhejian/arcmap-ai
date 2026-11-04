@@ -63,6 +63,16 @@ namespace ArcMapAI
                 { "font_size", Parameter("number", "标注字号，4-72，默认 10") },
                 { "color", Parameter("string", "标注颜色，十六进制，默认 #333333") }
             }, new[] { "layer" })));
+            tools.Add(Tool("compose_map_layout", "在当前 PageLayout 中添加标题、图例、比例尺、指北针和数据来源，并可切换到布局视图。要求布局中已有当前地图的数据框；重跑替换同名 ArcMapAI 元素，不改源数据。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "title", Parameter("string", "地图标题；为空则不添加标题") },
+                { "source", Parameter("string", "数据来源、坐标系、日期等版面说明；为空则不添加") },
+                { "legend_title", Parameter("string", "图例标题，默认“图例”") },
+                { "add_legend", Parameter("boolean", "是否添加图例，默认 true") },
+                { "add_scale_bar", Parameter("boolean", "是否添加比例尺，默认 true") },
+                { "add_north_arrow", Parameter("boolean", "是否添加指北针，默认 true") },
+                { "switch_to_layout", Parameter("boolean", "是否切换到布局视图，默认 true") }
+            }, new string[0])));
             tools.Add(Tool("select_features", "按 SQL where 子句选择矢量要素。空 where 表示选择全部。", ObjectSchema(new Dictionary<string, object> { { "layer", Parameter("string", "矢量图层名称或 path") }, { "where_clause", Parameter("string", "ArcObjects 查询条件，例如 POPULATION > 1000；可为空") }, { "selection_method", EnumParameter("选择方式", "new", "add", "subtract") } }, new[] { "layer" })));
             tools.Add(Tool("clear_selection", "清除指定图层或整个地图的选择集。", ObjectSchema(new Dictionary<string, object> { { "layer", Parameter("string", "可选；为空则清除所有图层选择") } }, new string[0])));
             tools.Add(Tool("add_feature_layer", "把本地 Shapefile、文件地理数据库要素类或常见栅格数据加入当前地图；不会移动或修改源数据。", ObjectSchema(new Dictionary<string, object> { { "data_path", Parameter("string", "完整路径，如 C:\\data\\road.shp 或 C:\\data\\city.gdb\\road") }, { "layer_name", Parameter("string", "可选的显示名称") } }, new[] { "data_path" })));

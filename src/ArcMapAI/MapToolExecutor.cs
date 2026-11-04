@@ -44,6 +44,7 @@ namespace ArcMapAI
                 case "set_graduated_colors": return SetGraduatedColors(document, args);
                 case "set_unique_value_colors": return SetUniqueValueColors(document, args);
                 case "set_layer_labels": return SetLayerLabels(document, args);
+                case "compose_map_layout": return ComposeMapLayout(document, args);
                 case "select_features": return SelectFeatures(document, args);
                 case "clear_selection": return ClearSelection(document, JsonUtil.String(args, "layer", ""));
                 case "add_feature_layer": return AddLayer(document, args);
@@ -605,6 +606,193 @@ namespace ArcMapAI
                 { "guideline_note", values.Count > 8 ? "分类超过 8 个时颜色会重复；建议合并小类或改用分级配色。" : "" },
                 { "source_data_modified", false }
             };
+        }
+
+        private static object ComposeMapLayout(IMxDocument document, IDictionary<string, object> args)
+        {
+            IPageLayout pageLayout = document.PageLayout;
+            if (pageLayout == null)
+                throw new InvalidOperationException("当前 MXD 没有可用的布局视图。");
+            IGraphicsContainer container = (IGraphicsContainer)pageLayout;
+            IFrameElement frameElement = container.FindFrame(document.FocusMap);
+            IMapFrame mapFrame = frameElement as IMapFrame;
+            if (mapFrame == null)
+                throw new InvalidOperationException("布局中没有当前地图的地图框；请先在 Layout 视图中插入数据框。");
+
+            IActiveView pageView = (IActiveView)pageLayout;
+            IElement mapFrameElement = (IElement)mapFrame;
+            IEnvelope frame = mapFrameElement.Geometry.Envelope;
+            if (frame == null || frame.IsEmpty)
+                throw new InvalidOperationException("地图框没有有效范围。");
+            double pageWidth;
+            double pageHeight;
+            pageLayout.Page.QuerySize(out pageWidth, out pageHeight);
+            if (pageWidth <= 0 || pageHeight <= 0)
+            {
+                pageWidth = frame.Width * 1.15;
+                pageHeight = frame.Height * 1.15;
+            }
+
+            bool switchToLayout = JsonUtil.Bool(args, "switch_to_layout", true);
+            if (switchToLayout)
+            {
+                document.ActiveView = pageView;
+                pageView.Refresh();
+            }
+
+            List<object> components = new List<object>();
+            double margin = Math.Min(pageWidth, pageHeight) * 0.012;
+
+            string title = JsonUtil.String(args, "title", "").Trim();
+            if (!String.IsNullOrEmpty(title))
+            {
+                RemoveNamedElements(container, "ArcMapAI.Title");
+                AddTextElement(container, "ArcMapAI.Title", title,
+                    pageWidth * 0.5, pageHeight - Math.Max(pageHeight * 0.045, margin * 2),
+                    Math.Max(14.0, Math.Min(28.0, pageHeight * 0.035)), "#222222", true);
+                components.Add("title");
+            }
+
+            string source = JsonUtil.String(args, "source", "").Trim();
+            if (!String.IsNullOrEmpty(source))
+            {
+                RemoveNamedElements(container, "ArcMapAI.Source");
+                AddTextElement(container, "ArcMapAI.Source", source,
+                    Math.Max(margin, frame.XMin), Math.Max(pageHeight * 0.018, margin),
+                    Math.Max(7.0, Math.Min(10.0, pageHeight * 0.012)), "#555555", false);
+                components.Add("source");
+            }
+
+            double surroundMargin = margin * 1.5;
+            if (JsonUtil.Bool(args, "add_legend", true))
+            {
+                IMapSurroundFrame legendFrame = PrepareMapSurround(container, mapFrame, "esriCarto.Legend", "ArcMapAI.Legend");
+                ILegend legend = legendFrame.MapSurround as ILegend;
+                if (legend != null)
+                    legend.Title = JsonUtil.String(args, "legend_title", "图例");
+                double width = Math.Max(pageWidth * 0.16, frame.Width * 0.16);
+                double height = Math.Max(pageHeight * 0.20, frame.Height * 0.25);
+                double x = pageWidth - frame.XMax > width + surroundMargin * 2
+                    ? frame.XMax + surroundMargin
+                    : frame.XMax - width - surroundMargin;
+                double y = frame.YMin + surroundMargin;
+                PlaceMapSurround(container, pageView, legendFrame, x, y, width, height);
+                components.Add("legend");
+            }
+            else
+            {
+                RemoveNamedElements(container, "ArcMapAI.Legend");
+            }
+
+            if (JsonUtil.Bool(args, "add_scale_bar", true))
+            {
+                IMapSurroundFrame scaleFrame = PrepareMapSurround(container, mapFrame, "esriCarto.AlternatingScaleBar", "ArcMapAI.ScaleBar");
+                IScaleBar scaleBar = scaleFrame.MapSurround as IScaleBar;
+                if (scaleBar != null)
+                    scaleBar.UseMapSettings();
+                double width = Math.Min(frame.Width * 0.34, pageWidth * 0.28);
+                double height = Math.Max(pageHeight * 0.035, margin * 3);
+                double x = frame.XMin + surroundMargin;
+                double y = frame.YMin - height - surroundMargin;
+                if (y < pageHeight * 0.04)
+                    y = frame.YMin + surroundMargin;
+                PlaceMapSurround(container, pageView, scaleFrame, x, y, width, height);
+                components.Add("scale_bar");
+            }
+            else
+            {
+                RemoveNamedElements(container, "ArcMapAI.ScaleBar");
+            }
+
+            if (JsonUtil.Bool(args, "add_north_arrow", true))
+            {
+                IMapSurroundFrame northFrame = PrepareMapSurround(container, mapFrame, "esriCarto.MarkerNorthArrow", "ArcMapAI.NorthArrow");
+                double size = Math.Min(pageWidth, pageHeight) * 0.075;
+                PlaceMapSurround(container, pageView, northFrame,
+                    frame.XMax - size - surroundMargin * 2,
+                    frame.YMax - size - surroundMargin * 2,
+                    size, size);
+                components.Add("north_arrow");
+            }
+            else
+            {
+                RemoveNamedElements(container, "ArcMapAI.NorthArrow");
+            }
+
+            document.ActiveView.Refresh();
+            document.UpdateContents();
+            return new Dictionary<string, object>
+            {
+                { "active_view", document.ActiveView is IPageLayout ? "layout" : "data" },
+                { "components", components },
+                { "layout_title", title },
+                { "source", source },
+                { "note", "布局元素可继续在 ArcMap 中拖动微调；重跑会替换同名 ArcMapAI 元素。" },
+                { "source_data_modified", false }
+            };
+        }
+
+        private static IMapSurroundFrame PrepareMapSurround(IGraphicsContainer container, IMapFrame mapFrame, string uidValue, string name)
+        {
+            RemoveNamedElements(container, name);
+            UID uid = new UIDClass();
+            uid.Value = uidValue;
+            IMapSurroundFrame surroundFrame = mapFrame.CreateSurroundFrame(uid, null);
+            if (surroundFrame == null || surroundFrame.MapSurround == null)
+                throw new InvalidOperationException("无法创建布局元素: " + uidValue);
+            surroundFrame.MapSurround.Name = name;
+            IElementProperties properties = surroundFrame as IElementProperties;
+            if (properties != null)
+                properties.Name = name;
+            return surroundFrame;
+        }
+
+        private static void PlaceMapSurround(IGraphicsContainer container, IActiveView pageView,
+            IMapSurroundFrame surroundFrame, double x, double y, double width, double height)
+        {
+            IEnvelope envelope = new EnvelopeClass();
+            envelope.PutCoords(x, y, x + width, y + height);
+            IElement element = (IElement)surroundFrame;
+            element.Geometry = envelope;
+            try { element.Activate(pageView.ScreenDisplay); } catch { }
+            container.AddElement(element, 0);
+        }
+
+        private static void AddTextElement(IGraphicsContainer container, string name, string text,
+            double x, double y, double fontSize, string color, bool centered)
+        {
+            ITextElement textElement = new TextElementClass();
+            textElement.Text = text;
+            ITextSymbol symbol = new TextSymbolClass();
+            symbol.Size = fontSize;
+            symbol.Color = ParseColor(color);
+            symbol.HorizontalAlignment = centered
+                ? esriTextHorizontalAlignment.esriTHACenter
+                : esriTextHorizontalAlignment.esriTHALeft;
+            textElement.Symbol = symbol;
+            IElement element = (IElement)textElement;
+            IPoint point = new PointClass();
+            point.PutCoords(x, y);
+            element.Geometry = point;
+            IElementProperties properties = element as IElementProperties;
+            if (properties != null)
+                properties.Name = name;
+            container.AddElement(element, 0);
+        }
+
+        private static void RemoveNamedElements(IGraphicsContainer container, string name)
+        {
+            List<IElement> matches = new List<IElement>();
+            container.Reset();
+            IElement element;
+            while ((element = container.Next()) != null)
+            {
+                IElementProperties properties = element as IElementProperties;
+                if (properties != null && String.Equals(properties.Name, name, StringComparison.Ordinal))
+                    matches.Add(element);
+            }
+            foreach (IElement match in matches)
+                container.DeleteElement(match);
         }
 
         private static ISymbol CreateFeatureSymbol(esriGeometryType shapeType, IColor primary, IColor outline,

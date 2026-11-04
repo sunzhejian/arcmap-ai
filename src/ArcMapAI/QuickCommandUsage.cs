@@ -21,11 +21,13 @@ namespace ArcMapAI
     internal sealed class CommandUsageFile
     {
         public string SortMode { get; set; }
+        public int PopupRows { get; set; }
         public List<CommandUsageEntry> Commands { get; set; }
 
         public CommandUsageFile()
         {
             SortMode = QuickCommandUsage.FrequencySort;
+            PopupRows = QuickCommandUsage.DefaultPopupRows;
             Commands = new List<CommandUsageEntry>();
         }
     }
@@ -34,6 +36,9 @@ namespace ArcMapAI
     {
         internal const string FrequencySort = "frequency";
         internal const string InitialSort = "initial";
+        internal const int DefaultPopupRows = 6;
+        internal const int MinimumPopupRows = 2;
+        internal const int MaximumPopupRows = 20;
         private readonly CommandUsageFile _data;
         private readonly Dictionary<string, CommandUsageEntry> _entries = new Dictionary<string, CommandUsageEntry>();
 
@@ -56,6 +61,17 @@ namespace ArcMapAI
         public bool IsInitialSort
         {
             get { return String.Equals(_data.SortMode, InitialSort, StringComparison.OrdinalIgnoreCase); }
+        }
+
+        public int PopupRows
+        {
+            get { return _data.PopupRows; }
+        }
+
+        public bool SetPopupRows(int rows)
+        {
+            _data.PopupRows = Math.Max(MinimumPopupRows, Math.Min(MaximumPopupRows, rows));
+            return Save();
         }
 
         public static QuickCommandUsage Load()
@@ -184,6 +200,8 @@ namespace ArcMapAI
             if (!String.Equals(data.SortMode, FrequencySort, StringComparison.OrdinalIgnoreCase) &&
                 !String.Equals(data.SortMode, InitialSort, StringComparison.OrdinalIgnoreCase))
                 data.SortMode = FrequencySort;
+            if (data.PopupRows < MinimumPopupRows || data.PopupRows > MaximumPopupRows)
+                data.PopupRows = DefaultPopupRows;
             List<CommandUsageEntry> valid = new List<CommandUsageEntry>();
             HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (CommandUsageEntry entry in data.Commands)
