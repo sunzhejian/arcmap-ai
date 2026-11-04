@@ -123,7 +123,7 @@ namespace ArcMapAI
             _thinkingEffort.Items.Add("低");
             _thinkingEffort.Items.Add("中");
             _thinkingEffort.Items.Add("高");
-            _thinkingEffort.SelectedIndex = 1;
+            _thinkingEffort.SelectedIndex = 2;
             layout.Controls.Add(_thinkingEffort, 1, 8);
 
             layout.Controls.Add(MakeLabel("高级配置"), 0, 9);
@@ -214,7 +214,7 @@ namespace ArcMapAI
             _sendTemperature.Checked = false;
             _temperature.Text = "0.1";
             _thinkingMode.SelectedIndex = 0;
-            _thinkingEffort.SelectedIndex = 1;
+            _thinkingEffort.SelectedIndex = 2;
             UpdateThinkingAvailability();
             _model.Focus();
         }

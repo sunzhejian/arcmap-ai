@@ -32,7 +32,7 @@ namespace ArcMapAI
             SendTemperature = false;
             Temperature = 0.1;
             ThinkingMode = ThinkingRequest.ModeAuto;
-            ReasoningEffort = ThinkingRequest.EffortMedium;
+            ReasoningEffort = ThinkingRequest.EffortHigh;
         }
 
         public string Label

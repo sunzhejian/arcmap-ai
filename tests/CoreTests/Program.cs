@@ -20,6 +20,7 @@ namespace CoreTests
                 TestColorParsing();
                 TestClassificationBreaks();
                 TestThinkingRequest();
+                TestModelProfileDefaults();
                 TestGuidelines();
                 TestJsonRoundTrip();
                 TestImageAttachment();
@@ -148,7 +149,16 @@ namespace CoreTests
             Assert(thinking != null && Convert.ToString(thinking["type"]) == "enabled", "thinking 对象协议错误");
 
             Assert(ThinkingRequest.NormalizeMode("bad") == ThinkingRequest.ModeAuto, "非法思考模式应回退 auto");
-            Assert(ThinkingRequest.NormalizeEffort("bad") == ThinkingRequest.EffortMedium, "非法强度应回退 medium");
+            Assert(ThinkingRequest.NormalizeEffort("bad") == ThinkingRequest.EffortHigh, "非法强度应回退 high");
+            Assert(ThinkingRequest.NormalizeEffort(ThinkingRequest.EffortMedium) == ThinkingRequest.EffortMedium, "中等强度应保留");
+            Pass();
+        }
+
+        private static void TestModelProfileDefaults()
+        {
+            ModelProfile profile = new ModelProfile();
+            Assert(profile.ThinkingMode == ThinkingRequest.ModeAuto, "新模型思考模式默认应为 auto");
+            Assert(profile.ReasoningEffort == ThinkingRequest.EffortHigh, "新模型思考强度默认应为 high");
             Pass();
         }
 

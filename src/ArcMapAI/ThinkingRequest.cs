@@ -55,9 +55,9 @@ namespace ArcMapAI
         {
             if (String.Equals(effort, EffortLow, StringComparison.OrdinalIgnoreCase))
                 return EffortLow;
-            if (String.Equals(effort, EffortHigh, StringComparison.OrdinalIgnoreCase))
-                return EffortHigh;
-            return EffortMedium;
+            if (String.Equals(effort, EffortMedium, StringComparison.OrdinalIgnoreCase))
+                return EffortMedium;
+            return EffortHigh;
         }
 
         internal static string DetectStyle(string endpoint)
