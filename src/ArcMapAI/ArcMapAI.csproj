@@ -85,6 +85,7 @@
     <Compile Include="AiBridgeExtension.cs" />
     <Compile Include="LlmSettings.cs" />
     <Compile Include="LlmAgent.cs" />
+    <Compile Include="ChatImageAttachment.cs" />
     <Compile Include="QuickCommands.cs" />
     <Compile Include="QuickCommandUsage.cs" />
     <Compile Include="AiChatControl.cs" />

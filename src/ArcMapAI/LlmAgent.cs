@@ -25,11 +25,11 @@ namespace ArcMapAI
             _messages.Add(new Dictionary<string, object>
             {
                 { "role", "system" },
-                { "content", "你是 ArcMap 内的 GIS 助手。需要操作地图时必须调用工具，不得凭空声称完成。先读取地图或图层状态再决策；同名图层使用 path。仅在用户明确要求时才可移除图层，移除图层不等于删除磁盘数据。导出文件不得覆盖。工具失败后如实解释并调整参数，不要伪造结果。最终用简体中文简洁汇报实际执行结果、选择数量或文件路径。" }
+                { "content", "你是 ArcMap 内的 GIS 助手。需要操作地图时必须调用工具，不得凭空声称完成。先读取地图或图层状态再决策；同名图层使用 path。仅在用户明确要求时才可移除图层，移除图层不等于删除磁盘数据。导出文件不得覆盖。工具失败后如实解释并调整参数，不要伪造结果。用户可能附上截图：先识别界面、地图要素、字段或错误信息再回答；看不清的细节要明确说明，不能臆测。最终用简体中文简洁汇报实际执行结果、选择数量或文件路径。" }
             });
         }
 
-        public async Task<string> RunAsync(string userText, IProgress<string> progress, CancellationToken cancellationToken)
+        public async Task<string> RunAsync(string userText, ChatImageAttachment image, IProgress<string> progress, CancellationToken cancellationToken)
         {
             LlmSettings settings = LlmSettings.Load();
             string apiKey = settings.GetApiKey();
@@ -39,7 +39,7 @@ namespace ArcMapAI
             if (String.IsNullOrWhiteSpace(profile.Model))
                 throw new InvalidOperationException("模型名称不能为空，请打开设置检查。");
 
-            _messages.Add(new Dictionary<string, object> { { "role", "user" }, { "content", userText } });
+            _messages.Add(CreateUserMessage(userText, image));
             for (int round = 0; round < 8; round++)
             {
                 progress.Report(round == 0 ? "正在思考…" : "正在根据工具结果继续分析…");
@@ -113,6 +113,32 @@ namespace ArcMapAI
                 }
             }
             throw new InvalidOperationException("已达到 8 轮工具调用上限，任务已停止；请缩小任务范围后重试。");
+        }
+
+        private static Dictionary<string, object> CreateUserMessage(string userText, ChatImageAttachment image)
+        {
+            Dictionary<string, object> message = new Dictionary<string, object> { { "role", "user" } };
+            if (image == null)
+            {
+                message["content"] = userText;
+                return message;
+            }
+            List<object> parts = new List<object>();
+            if (!String.IsNullOrWhiteSpace(userText))
+            {
+                parts.Add(new Dictionary<string, object>
+                {
+                    { "type", "text" },
+                    { "text", userText }
+                });
+            }
+            parts.Add(new Dictionary<string, object>
+            {
+                { "type", "image_url" },
+                { "image_url", new Dictionary<string, object> { { "url", image.DataUrl } } }
+            });
+            message["content"] = parts;
+            return message;
         }
 
         private async Task<Dictionary<string, object>> SendAsync(LlmSettings settings, string apiKey, Dictionary<string, object> payload, CancellationToken cancellationToken)

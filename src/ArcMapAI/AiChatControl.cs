@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -18,6 +19,13 @@ namespace ArcMapAI
         private readonly ListBox _commandList = new ListBox();
         private readonly QuickCommandUsage _commandUsage = QuickCommandUsage.Load();
         private readonly Button _sortModeButton = new Button();
+        private readonly Panel _imageBar = new Panel();
+        private readonly PictureBox _imagePreview = new PictureBox();
+        private readonly Label _imageInfo = new Label();
+        private readonly Button _removeImage = new Button();
+        private TableLayoutPanel _rootLayout;
+        private RowStyle _imageRowStyle;
+        private ChatImageAttachment _attachedImage;
         private bool _loadingModels;
         private bool _settingInput;
         private CancellationTokenSource _cancellation;
@@ -31,19 +39,22 @@ namespace ArcMapAI
             SuspendLayout();
             BuildUi();
             ResumeLayout(true);
-            AppendMessage("ArcMap AI", "输入 /ai 选择 GIS 指令，↑↓ 选择，Enter 填入。快捷指令不会自动发送或消耗 Token。", Color.FromArgb(35, 46, 62));
+            AppendMessage("ArcMap AI", "输入 /ai 选择 GIS 指令，Ctrl+V 可粘贴截图。快捷指令不会自动发送或消耗 Token。", Color.FromArgb(35, 46, 62));
         }
 
         private void BuildUi()
         {
             TableLayoutPanel root = new TableLayoutPanel();
+            _rootLayout = root;
             root.Dock = DockStyle.Fill;
             root.ColumnCount = 1;
-            root.RowCount = 6;
+            root.RowCount = 7;
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 35));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            _imageRowStyle = new RowStyle(SizeType.Absolute, 0);
+            root.RowStyles.Add(_imageRowStyle);
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
             Controls.Add(root);
@@ -150,13 +161,48 @@ namespace ArcMapAI
             _history.Margin = new Padding(8);
             root.Controls.Add(_history, 0, 3);
 
+            _imageBar.Dock = DockStyle.Fill;
+            _imageBar.BackColor = Color.White;
+            _imageBar.Visible = false;
+            TableLayoutPanel imageLayout = new TableLayoutPanel();
+            imageLayout.Dock = DockStyle.Fill;
+            imageLayout.ColumnCount = 3;
+            imageLayout.RowCount = 1;
+            imageLayout.Padding = new Padding(8, 4, 8, 4);
+            imageLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 70));
+            imageLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            imageLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 62));
+            _imagePreview.Dock = DockStyle.Fill;
+            _imagePreview.Margin = new Padding(0, 0, 8, 0);
+            _imagePreview.SizeMode = PictureBoxSizeMode.Zoom;
+            _imagePreview.BorderStyle = BorderStyle.FixedSingle;
+            imageLayout.Controls.Add(_imagePreview, 0, 0);
+            _imageInfo.Dock = DockStyle.Fill;
+            _imageInfo.TextAlign = ContentAlignment.MiddleLeft;
+            _imageInfo.AutoEllipsis = true;
+            _imageInfo.ForeColor = Color.DimGray;
+            imageLayout.Controls.Add(_imageInfo, 1, 0);
+            _removeImage.Text = "移除";
+            _removeImage.Dock = DockStyle.Fill;
+            _removeImage.FlatStyle = FlatStyle.System;
+            _removeImage.Margin = new Padding(8, 2, 0, 2);
+            _removeImage.Click += delegate
+            {
+                ClearAttachedImage();
+                _status.Text = "已移除图片";
+                _input.Focus();
+            };
+            imageLayout.Controls.Add(_removeImage, 2, 0);
+            _imageBar.Controls.Add(imageLayout);
+            root.Controls.Add(_imageBar, 0, 4);
+
             TableLayoutPanel composer = new TableLayoutPanel();
             composer.Dock = DockStyle.Fill;
             composer.Padding = new Padding(8, 7, 8, 5);
             composer.ColumnCount = 2;
             composer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             composer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
-            root.Controls.Add(composer, 0, 4);
+            root.Controls.Add(composer, 0, 5);
             _input.Dock = DockStyle.Fill;
             _input.Multiline = true;
             _input.ScrollBars = ScrollBars.Vertical;
@@ -178,7 +224,7 @@ namespace ArcMapAI
             _status.Padding = new Padding(10, 3, 4, 0);
             _status.ForeColor = Color.DimGray;
             _status.Text = AiBridgeExtension.Server == null ? "本地桥未启动" : "本地桥就绪 · 127.0.0.1:" + AiBridgeExtension.Server.Port;
-            root.Controls.Add(_status, 0, 5);
+            root.Controls.Add(_status, 0, 6);
             RefreshModels();
 
             _commandList.Visible = false;
@@ -250,6 +296,83 @@ namespace ArcMapAI
         {
             if (_commandList != null)
                 _commandList.Visible = false;
+        }
+
+        private bool TryAttachClipboardImage()
+        {
+            try
+            {
+                if (Clipboard.ContainsImage())
+                {
+                    using (Image image = Clipboard.GetImage())
+                    {
+                        ChatImageAttachment attachment = ChatImageAttachment.FromImage(image);
+                        if (attachment != null)
+                        {
+                            SetAttachedImage(attachment);
+                            return true;
+                        }
+                    }
+                }
+                if (Clipboard.ContainsFileDropList())
+                {
+                    foreach (string file in Clipboard.GetFileDropList())
+                    {
+                        if (!IsImagePath(file))
+                            continue;
+                        ChatImageAttachment attachment = ChatImageAttachment.FromFile(file);
+                        if (attachment != null)
+                        {
+                            SetAttachedImage(attachment);
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _status.Text = "读取剪贴板图片失败：" + ex.GetBaseException().Message;
+            }
+            return false;
+        }
+
+        private static bool IsImagePath(string path)
+        {
+            string extension = Path.GetExtension(path ?? "").ToLowerInvariant();
+            return extension == ".png" || extension == ".jpg" || extension == ".jpeg" ||
+                extension == ".bmp" || extension == ".gif" || extension == ".tif" || extension == ".tiff";
+        }
+
+        private void SetAttachedImage(ChatImageAttachment attachment)
+        {
+            ClearAttachedImage();
+            _attachedImage = attachment;
+            using (MemoryStream stream = new MemoryStream(attachment.JpegBytes))
+            using (Image image = Image.FromStream(stream))
+                _imagePreview.Image = new Bitmap(image);
+            int kilobytes = (attachment.JpegBytes.Length + 1023) / 1024;
+            _imageInfo.Text = "图片 " + attachment.Width + "×" + attachment.Height + " · " + kilobytes + " KB";
+            _imageRowStyle.Height = 54;
+            _imageBar.Visible = true;
+            _rootLayout.PerformLayout();
+            HideCommandSuggestions();
+            _status.Text = "已附加图片；Ctrl+V 可替换，Ctrl+Enter 发送";
+            _input.Focus();
+        }
+
+        private void ClearAttachedImage()
+        {
+            _attachedImage = null;
+            Image preview = _imagePreview.Image;
+            _imagePreview.Image = null;
+            if (preview != null)
+                preview.Dispose();
+            _imageInfo.Text = "";
+            _imageBar.Visible = false;
+            if (_imageRowStyle != null)
+                _imageRowStyle.Height = 0;
+            if (_rootLayout != null)
+                _rootLayout.PerformLayout();
         }
 
         private void CommandListMouseDown(object sender, MouseEventArgs e)
@@ -454,6 +577,15 @@ namespace ArcMapAI
 
         private async void InputKeyDown(object sender, KeyEventArgs e)
         {
+            if (e.Control && e.KeyCode == Keys.V && !_input.ReadOnly)
+            {
+                if (TryAttachClipboardImage())
+                {
+                    e.SuppressKeyPress = true;
+                    e.Handled = true;
+                    return;
+                }
+            }
             if (e.Control && e.KeyCode == Keys.OemQuestion && !_input.ReadOnly)
             {
                 e.SuppressKeyPress = true;
@@ -497,9 +629,12 @@ namespace ArcMapAI
 
         private async Task SendAsync()
         {
+            ChatImageAttachment image = _attachedImage;
             string text = _input.Text.Trim();
-            if (String.IsNullOrEmpty(text))
+            if (String.IsNullOrEmpty(text) && image == null)
                 return;
+            if (String.IsNullOrEmpty(text))
+                text = "请查看这张图片并说明图中的内容。";
             HideCommandSuggestions();
             if (String.IsNullOrEmpty(LlmSettings.Load().GetApiKey()))
             {
@@ -507,13 +642,15 @@ namespace ArcMapAI
                 if (String.IsNullOrEmpty(LlmSettings.Load().GetApiKey())) return;
             }
             _input.Clear();
-            AppendMessage("你", text, Color.FromArgb(24, 87, 164));
+            ClearAttachedImage();
+            string display = (image == null ? "" : "[图片 " + image.Width + "×" + image.Height + "]\n") + text;
+            AppendMessage("你", display, Color.FromArgb(24, 87, 164));
             SetBusy(true);
             _cancellation = new CancellationTokenSource();
             Progress<string> progress = new Progress<string>(message => _status.Text = message);
             try
             {
-                string answer = await _agent.RunAsync(text, progress, _cancellation.Token);
+                string answer = await _agent.RunAsync(text, image, progress, _cancellation.Token);
                 AppendMessage("ArcMap AI", answer, Color.FromArgb(35, 46, 62));
                 _status.Text = "完成";
             }
@@ -535,6 +672,7 @@ namespace ArcMapAI
         {
             _send.Enabled = !busy;
             _input.ReadOnly = busy;
+            _removeImage.Enabled = !busy;
             if (busy) _status.Text = "正在处理…";
         }
 
