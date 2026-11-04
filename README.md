@@ -155,6 +155,20 @@ cd mcp
 
 内置准则是通用设计基线；正式出版、法定地图或特定行业地图仍应以对应国家标准、行业规范和图幅要求为准。
 
+## 开发与版本
+
+- [开发计划与验证方案](docs/DEVELOPMENT_PLAN.md)
+- [变更记录](CHANGELOG.md)
+- [v0.10.0 发布说明](docs/releases/v0.10.0.md)
+
+Git 约定：
+
+- `main` 始终保持可构建、可安装；功能开发使用 `feat/<name>`，修复使用 `fix/<name>`。
+- 提交信息采用 Conventional Commits，例如 `feat:`、`fix:`、`docs:`、`refactor:`。
+- 发布使用语义化版本和 `vX.Y.Z` 标签；`.esriAddIn` 与源码包作为 GitHub Release 资产，不提交到 Git。
+- 构建产物、虚拟环境、Key、日志、个人截图和临时测试数据不得进入仓库。
+- MCP 协议与模拟桥测试由 GitHub Actions 在 Windows Python 环境执行；需要 ArcObjects 的测试在 ArcMap 实机环境执行。
+
 ## 许可证
 
 仓库尚未声明开源许可证。未经作者许可，请勿将代码用于再分发或商业发布。

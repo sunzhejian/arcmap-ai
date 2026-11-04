@@ -1,0 +1,37 @@
+name: MCP protocol tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "mcp/**"
+      - ".github/workflows/mcp-tests.yml"
+  pull_request:
+    paths:
+      - "mcp/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install MCP dependencies
+        run: python -m pip install --upgrade pip -r mcp/requirements.txt
+
+      - name: MCP tool discovery
+        run: python mcp/smoke_test.py
+
+      - name: MCP mock bridge integration
+        run: python mcp/integration_test.py
