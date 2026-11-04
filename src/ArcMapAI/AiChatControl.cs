@@ -39,7 +39,7 @@ namespace ArcMapAI
             SuspendLayout();
             BuildUi();
             ResumeLayout(true);
-            AppendMessage("ArcMap AI", "输入 /ai 选择 GIS 指令，Ctrl+V 可粘贴截图。快捷指令不会自动发送或消耗 Token。", Color.FromArgb(35, 46, 62));
+            AppendMessage("ArcMap AI", "输入 /ai 选择 GIS 指令，Ctrl+V 可粘贴截图。Enter 发送，Shift+Enter 换行。", Color.FromArgb(35, 46, 62));
         }
 
         private void BuildUi()
@@ -356,7 +356,7 @@ namespace ArcMapAI
             _imageBar.Visible = true;
             _rootLayout.PerformLayout();
             HideCommandSuggestions();
-            _status.Text = "已附加图片；Ctrl+V 可替换，Ctrl+Enter 发送";
+            _status.Text = "已附加图片；Ctrl+V 可替换，Enter 发送";
             _input.Focus();
         }
 
@@ -388,7 +388,7 @@ namespace ArcMapAI
 
         private void CommandListKeyDown(object sender, KeyEventArgs e)
         {
-            if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Tab)
+            if ((e.KeyCode == Keys.Enter || e.KeyCode == Keys.Tab) && e.KeyValue != 229)
             {
                 e.SuppressKeyPress = true;
                 ActivateSelectedCommand();
@@ -606,7 +606,7 @@ namespace ArcMapAI
                     e.SuppressKeyPress = true;
                     return;
                 }
-                if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Tab)
+                if ((e.KeyCode == Keys.Enter || e.KeyCode == Keys.Tab) && e.KeyValue != 229)
                 {
                     e.SuppressKeyPress = true;
                     ActivateSelectedCommand();
@@ -620,10 +620,11 @@ namespace ArcMapAI
                     return;
                 }
             }
-            if (e.Control && e.KeyCode == Keys.Enter && _send.Enabled)
+            if (e.KeyCode == Keys.Enter && !e.Shift && e.KeyValue != 229)
             {
                 e.SuppressKeyPress = true;
-                await SendAsync();
+                if (_send.Enabled)
+                    await SendAsync();
             }
         }
 
