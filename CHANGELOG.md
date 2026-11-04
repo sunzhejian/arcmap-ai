@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+- 等待进入 Phase 2：只读空间分析与版面质量检查。
+
+## [0.10.1] - 2026-11-04
+
 ### Added
 
 - 面板标题旁显示插件版本。
@@ -18,6 +22,22 @@
 
 - 面板销毁时取消进行中的模型 HTTP 请求并释放 HttpClient，避免关闭 ArcMap 后残留无窗口进程（待实机复验）。
 - 安装器进程检测改为大小写不敏感，避免 ArcMap 运行时误判为未运行。
+
+### Verification
+
+- v0.10.1 实机安装成功，旧版自动备份。
+- `/health` 返回 `plugin_version=0.10.1`、`tool_count=19`、运行时长。
+- 指令框从 207px 拖到 287px，`PopupRows=11` 成功持久化。
+- 候选内 Enter 只填入指令，不发送。
+- 布局整饰成功生成标题、图例、比例尺、指北针和来源；连续执行两次截图零差异。
+- ArcMap 关闭后无残留进程，`bridge.json` 清理，日志记录 bridge stopped。
+- ArcMap 测试副本已删除，原始 MXD 保留。
+- GitHub Actions：MCP 协议、模拟桥、C# 核心逻辑、Python 交付测试全部通过。
+
+### Known limitations
+
+- “候选关闭后 Enter 发送”和中文输入法确认尚未在自动 UI 测试中覆盖。
+- 图片视觉请求、文件 GDB、JPEG/PDF 导出仍待补充实机场景。
 
 ## [0.10.0] - 2026-11-04
 

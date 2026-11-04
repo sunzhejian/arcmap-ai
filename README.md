@@ -193,7 +193,7 @@ cd mcp
 
 - [开发计划与验证方案](docs/DEVELOPMENT_PLAN.md)
 - [变更记录](CHANGELOG.md)
-- [v0.10.0 发布说明](docs/releases/v0.10.0.md)
+- [v0.10.1 发布说明](docs/releases/v0.10.1.md)
 
 Git 约定：
 
