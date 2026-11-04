@@ -34,6 +34,8 @@ namespace ArcMapAI
                 case "set_layer_visibility": return SetLayerVisibility(document, Required(args, "layer"), JsonUtil.Bool(args, "visible", true));
                 case "set_raster_symbology": return SetRasterSymbology(document, args);
                 case "set_vector_symbology": return SetVectorSymbology(document, args);
+                case "set_graduated_colors": return SetGraduatedColors(document, args);
+                case "set_unique_value_colors": return SetUniqueValueColors(document, args);
                 case "set_layer_labels": return SetLayerLabels(document, args);
                 case "select_features": return SelectFeatures(document, args);
                 case "clear_selection": return ClearSelection(document, JsonUtil.String(args, "layer", ""));
@@ -259,7 +261,7 @@ namespace ArcMapAI
                     throw new ArgumentException("stretch_type 仅支持 min-max、std-dev、histogram、none。");
             }
 
-            IColorRamp colorRamp = BuildColorRamp(colors);
+            IColorRamp colorRamp = BuildColorRamp(colors, 255);
             IRasterStretchColorRampRenderer stretchRenderer = new RasterStretchColorRampRendererClass();
             IRasterRenderer renderer = (IRasterRenderer)stretchRenderer;
             renderer.Raster = rasterLayer.Raster;
@@ -364,8 +366,344 @@ namespace ArcMapAI
             };
         }
 
-        private static object SetLayerLabels(IMxDocument document, IDictionary<string, object> args)
+        private static object SetGraduatedColors(IMxDocument document, IDictionary<string, object> args)
         {
+            string layerId = Required(args, "layer");
+            ILayer layer = FindLayer(document.FocusMap, layerId).Layer;
+            IFeatureLayer featureLayer = layer as IFeatureLayer;
+            IGeoFeatureLayer geoLayer = layer as IGeoFeatureLayer;
+            if (featureLayer == null || geoLayer == null || featureLayer.FeatureClass == null)
+                throw new InvalidOperationException("该图层不是可做分级配色的矢量图层: " + layerId);
+
+            string fieldName = Required(args, "field");
+            int fieldIndex = featureLayer.FeatureClass.Fields.FindField(fieldName);
+            if (fieldIndex < 0)
+                throw new ArgumentException("图层中不存在字段: " + fieldName);
+            IField field = featureLayer.FeatureClass.Fields.get_Field(fieldIndex);
+            if (!IsNumericField(field))
+                throw new ArgumentException("分级配色需要数值字段；字段 " + field.Name + " 的类型是 " + field.Type);
+
+            int classCount = JsonUtil.Int(args, "class_count", 5);
+            if (classCount < 2 || classCount > 10)
+                throw new ArgumentOutOfRangeException("class_count", "class_count 必须在 2-10 之间。");
+            string method = JsonUtil.String(args, "method", "quantile").Trim().ToLowerInvariant();
+            if (method != "quantile" && method != "equal-interval" && method != "equalinterval")
+                throw new ArgumentException("method 仅支持 quantile 或 equal-interval。");
+            method = method == "equalinterval" ? "equal-interval" : method;
+
+            List<string> colors = CustomColors(args);
+            string rampName = JsonUtil.String(args, "color_ramp", "").Trim().ToLowerInvariant();
+            if (colors.Count == 0)
+            {
+                if (String.IsNullOrEmpty(rampName))
+                    rampName = "spectral";
+                colors = NamedColorRamp(rampName);
+            }
+            else
+            {
+                rampName = "custom";
+            }
+            if (colors.Count < 2 || colors.Count > 8)
+                throw new ArgumentException("色带需要 2-8 个十六进制颜色。");
+
+            IClassBreaksRenderer renderer = new ClassBreaksRendererClass();
+            renderer.Field = field.Name;
+            List<double> fieldValues = new List<double>();
+            IFeatureCursor cursor = null;
+            try
+            {
+                cursor = featureLayer.FeatureClass.Search(null, false);
+                IFeature feature;
+                while ((feature = cursor.NextFeature()) != null)
+                {
+                    try
+                    {
+                        object raw = feature.get_Value(fieldIndex);
+                        if (raw != null && raw != DBNull.Value)
+                        {
+                            double value = Convert.ToDouble(raw, CultureInfo.InvariantCulture);
+                            if (!Double.IsNaN(value) && !Double.IsInfinity(value))
+                                fieldValues.Add(value);
+                        }
+                        if (fieldValues.Count > 500000)
+                            throw new InvalidOperationException("字段值超过 50 万条，请先筛选数据再做分级配色。");
+                    }
+                    finally
+                    {
+                        if (Marshal.IsComObject(feature))
+                            Marshal.ReleaseComObject(feature);
+                    }
+                }
+            }
+            finally
+            {
+                if (cursor != null && Marshal.IsComObject(cursor))
+                    Marshal.ReleaseComObject(cursor);
+            }
+            if (fieldValues.Count < 2)
+                throw new InvalidOperationException("字段没有足够的非空数值，无法分级。");
+            fieldValues.Sort();
+            if (fieldValues[0] == fieldValues[fieldValues.Count - 1])
+                throw new InvalidOperationException("字段所有值都相同，无法分级。");
+            double[] breaks = method == "equal-interval"
+                ? EqualIntervalBreaks(fieldValues, classCount)
+                : QuantileBreaks(fieldValues, classCount);
+            int actualClasses = breaks.Length - 1;
+            if (actualClasses < 1)
+                throw new InvalidOperationException("字段无法生成有效分级。");
+
+            renderer.BreakCount = actualClasses;
+            renderer.MinimumBreak = breaks[0];
+            IColorRamp colorRamp = BuildColorRamp(colors, actualClasses);
+            IEnumColors enumColors = colorRamp.Colors;
+            enumColors.Reset();
+            IColor outline = ParseColor(JsonUtil.String(args, "outline_color", "#FFFFFF"));
+            for (int i = 0; i < actualClasses; i++)
+            {
+                IColor color = enumColors.Next();
+                if (color == null)
+                    color = ParseColor(colors[Math.Min(i, colors.Count - 1)]);
+                string symbolType;
+                ISymbol symbol = CreateFeatureSymbol(featureLayer.FeatureClass.ShapeType, color, outline,
+                    Number(args, "line_width", 0.6, 0.1, 20.0, "line_width"),
+                    Number(args, "marker_size", 6.0, 2.0, 50.0, "marker_size"), out symbolType);
+                renderer.set_Break(i, breaks[i + 1]);
+                renderer.set_Symbol(i, symbol);
+                renderer.set_Label(i, RangeLabel(breaks[i], breaks[i + 1]));
+            }
+            geoLayer.Renderer = (IFeatureRenderer)renderer;
+            document.ActiveView.Refresh();
+            document.UpdateContents();
+            List<object> classInfo = new List<object>();
+            for (int i = 0; i < actualClasses; i++)
+            {
+                classInfo.Add(new Dictionary<string, object>
+                {
+                    { "min", breaks[i] },
+                    { "max", breaks[i + 1] },
+                    { "label", RangeLabel(breaks[i], breaks[i + 1]) }
+                });
+            }
+            return new Dictionary<string, object>
+            {
+                { "layer", layer.Name },
+                { "renderer", "graduated-colors" },
+                { "field", field.Name },
+                { "method", method },
+                { "class_count", actualClasses },
+                { "color_ramp", rampName },
+                { "classes", classInfo },
+                { "source_data_modified", false }
+            };
+        }
+
+        private static object SetUniqueValueColors(IMxDocument document, IDictionary<string, object> args)
+        {
+            string layerId = Required(args, "layer");
+            ILayer layer = FindLayer(document.FocusMap, layerId).Layer;
+            IFeatureLayer featureLayer = layer as IFeatureLayer;
+            IGeoFeatureLayer geoLayer = layer as IGeoFeatureLayer;
+            if (featureLayer == null || geoLayer == null || featureLayer.FeatureClass == null)
+                throw new InvalidOperationException("该图层不是可做唯一值配色的矢量图层: " + layerId);
+
+            string fieldName = Required(args, "field");
+            int fieldIndex = featureLayer.FeatureClass.Fields.FindField(fieldName);
+            if (fieldIndex < 0)
+                throw new ArgumentException("图层中不存在字段: " + fieldName);
+            IField field = featureLayer.FeatureClass.Fields.get_Field(fieldIndex);
+            if (field.Type == esriFieldType.esriFieldTypeGeometry || field.Type == esriFieldType.esriFieldTypeBlob)
+                throw new ArgumentException("字段类型不支持唯一值配色: " + field.Type);
+
+            List<string> values = new List<string>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            IFeatureCursor cursor = null;
+            try
+            {
+                cursor = featureLayer.FeatureClass.Search(null, false);
+                IFeature feature;
+                while ((feature = cursor.NextFeature()) != null)
+                {
+                    try
+                    {
+                        string value = FormatFieldValue(feature.get_Value(fieldIndex));
+                        if (!String.IsNullOrEmpty(value) && seen.Add(value))
+                        {
+                            values.Add(value);
+                            if (values.Count > 64)
+                                throw new InvalidOperationException("唯一值超过 64 个，不建议使用唯一值配色；请改用分级配色或先筛选数据。");
+                        }
+                    }
+                    finally
+                    {
+                        if (Marshal.IsComObject(feature))
+                            Marshal.ReleaseComObject(feature);
+                    }
+                }
+            }
+            finally
+            {
+                if (cursor != null && Marshal.IsComObject(cursor))
+                    Marshal.ReleaseComObject(cursor);
+            }
+            if (values.Count == 0)
+                throw new InvalidOperationException("字段没有可用的唯一值。");
+            values.Sort(StringComparer.CurrentCulture);
+
+            IUniqueValueRenderer renderer = new UniqueValueRendererClass();
+            renderer.FieldCount = 1;
+            renderer.set_Field(0, field.Name);
+            List<string> customColors = CustomColors(args);
+            List<IColor> palette = new List<IColor>();
+            IEnumColors enumColors = null;
+            if (customColors.Count > 0)
+            {
+                foreach (string color in customColors)
+                    palette.Add(ParseColor(color));
+            }
+            else
+            {
+                IRandomColorRamp random = new RandomColorRampClass();
+                random.MinSaturation = 35;
+                random.MaxSaturation = 70;
+                random.MinValue = 70;
+                random.MaxValue = 100;
+                random.StartHue = 0;
+                random.EndHue = 360;
+                random.UseSeed = true;
+                random.Seed = 43;
+                random.Size = values.Count;
+                bool created;
+                random.CreateRamp(out created);
+                if (!created)
+                    throw new InvalidOperationException("生成唯一值配色失败。");
+                enumColors = random.Colors;
+                if (enumColors == null)
+                    throw new InvalidOperationException("唯一值渲染器没有生成颜色。");
+                enumColors.Reset();
+            }
+
+            IColor outline = ParseColor(JsonUtil.String(args, "outline_color", "#FFFFFF"));
+            double lineWidth = Number(args, "line_width", 0.5, 0.1, 20.0, "line_width");
+            double markerSize = Number(args, "marker_size", 6.0, 2.0, 50.0, "marker_size");
+            for (int i = 0; i < values.Count; i++)
+            {
+                IColor color = palette.Count > 0 ? palette[i % palette.Count] : enumColors.Next();
+                if (color == null)
+                    color = ParseColor("#999999");
+                string symbolType;
+                ISymbol symbol = CreateFeatureSymbol(featureLayer.FeatureClass.ShapeType, color, outline, lineWidth, markerSize, out symbolType);
+                renderer.AddValue(values[i], "", symbol);
+                renderer.set_Label(values[i], values[i]);
+            }
+            string defaultSymbolType;
+            renderer.DefaultSymbol = CreateFeatureSymbol(featureLayer.FeatureClass.ShapeType,
+                ParseColor("#D9D9D9"), outline, lineWidth, markerSize, out defaultSymbolType);
+            renderer.UseDefaultSymbol = true;
+            geoLayer.Renderer = (IFeatureRenderer)renderer;
+            document.ActiveView.Refresh();
+            document.UpdateContents();
+            return new Dictionary<string, object>
+            {
+                { "layer", layer.Name },
+                { "renderer", "unique-values" },
+                { "field", field.Name },
+                { "category_count", values.Count },
+                { "categories", values },
+                { "source_data_modified", false }
+            };
+        }
+
+        private static ISymbol CreateFeatureSymbol(esriGeometryType shapeType, IColor primary, IColor outline,
+            double lineWidth, double markerSize, out string symbolType)
+        {
+            if (shapeType == esriGeometryType.esriGeometryPoint || shapeType == esriGeometryType.esriGeometryMultipoint)
+            {
+                ISimpleMarkerSymbol marker = new SimpleMarkerSymbolClass();
+                marker.Style = esriSimpleMarkerStyle.esriSMSCircle;
+                marker.Size = markerSize;
+                marker.Color = primary;
+                symbolType = "marker";
+                return (ISymbol)marker;
+            }
+            if (shapeType == esriGeometryType.esriGeometryPolyline)
+            {
+                ISimpleLineSymbol line = new SimpleLineSymbolClass();
+                line.Style = esriSimpleLineStyle.esriSLSSolid;
+                line.Width = lineWidth;
+                line.Color = primary;
+                symbolType = "line";
+                return (ISymbol)line;
+            }
+            if (shapeType == esriGeometryType.esriGeometryPolygon)
+            {
+                ISimpleFillSymbol fill = new SimpleFillSymbolClass();
+                fill.Style = esriSimpleFillStyle.esriSFSSolid;
+                fill.Color = primary;
+                ISimpleLineSymbol fillOutline = new SimpleLineSymbolClass();
+                fillOutline.Style = esriSimpleLineStyle.esriSLSSolid;
+                fillOutline.Width = lineWidth;
+                fillOutline.Color = outline;
+                fill.Outline = fillOutline;
+                symbolType = "fill";
+                return (ISymbol)fill;
+            }
+            throw new NotSupportedException("暂不支持该几何类型的专题配色: " + shapeType);
+        }
+
+        private static double[] EqualIntervalBreaks(IList<double> sortedValues, int classCount)
+        {
+            double minimum = sortedValues[0];
+            double maximum = sortedValues[sortedValues.Count - 1];
+            double range = maximum - minimum;
+            double[] breaks = new double[classCount + 1];
+            breaks[0] = minimum;
+            for (int i = 1; i <= classCount; i++)
+                breaks[i] = minimum + range * i / classCount;
+            breaks[classCount] = maximum;
+            return breaks;
+        }
+
+        private static double[] QuantileBreaks(IList<double> sortedValues, int classCount)
+        {
+            List<double> breaks = new List<double>();
+            breaks.Add(sortedValues[0]);
+            for (int i = 1; i < classCount; i++)
+            {
+                int index = (int)Math.Floor((double)i * sortedValues.Count / classCount);
+                if (index >= sortedValues.Count)
+                    index = sortedValues.Count - 1;
+                double candidate = sortedValues[index];
+                if (candidate > breaks[breaks.Count - 1] && candidate < sortedValues[sortedValues.Count - 1])
+                    breaks.Add(candidate);
+            }
+            breaks.Add(sortedValues[sortedValues.Count - 1]);
+            return breaks.ToArray();
+        }
+
+        private static bool IsNumericField(IField field)        {
+            esriFieldType type = field.Type;
+            return type == esriFieldType.esriFieldTypeSmallInteger ||
+                type == esriFieldType.esriFieldTypeInteger ||
+                type == esriFieldType.esriFieldTypeSingle ||
+                type == esriFieldType.esriFieldTypeDouble;
+        }
+
+        private static string FormatFieldValue(object value)
+        {
+            if (value == null || value == DBNull.Value)
+                return "";
+            if (value is double || value is float || value is decimal)
+                return Convert.ToDouble(value, CultureInfo.InvariantCulture).ToString("0.###", CultureInfo.InvariantCulture);
+            return Convert.ToString(value, CultureInfo.InvariantCulture);
+        }
+
+        private static string RangeLabel(double low, double high)
+        {
+            return low.ToString("0.##", CultureInfo.InvariantCulture) + " - " +
+                high.ToString("0.##", CultureInfo.InvariantCulture);
+        }
+
+        private static object SetLayerLabels(IMxDocument document, IDictionary<string, object> args)        {
             string layerId = Required(args, "layer");
             ILayer layer = FindLayer(document.FocusMap, layerId).Layer;
             IFeatureLayer featureLayer = layer as IFeatureLayer;
@@ -456,17 +794,19 @@ namespace ArcMapAI
             }
         }
 
-        private static IColorRamp BuildColorRamp(IList<string> colors)
+        private static IColorRamp BuildColorRamp(IList<string> colors, int size)
         {
             if (colors == null || colors.Count < 2)
                 throw new ArgumentException("色带至少需要 2 个颜色。");
+            if (size < 2)
+                size = 255;
             if (colors.Count == 2)
             {
                 IAlgorithmicColorRamp ramp = new AlgorithmicColorRampClass();
                 ramp.Algorithm = esriColorRampAlgorithm.esriCIELabAlgorithm;
                 ramp.FromColor = ParseColor(colors[0]);
                 ramp.ToColor = ParseColor(colors[1]);
-                ramp.Size = 255;
+                ramp.Size = size;
                 bool created;
                 ramp.CreateRamp(out created);
                 if (!created)
@@ -481,7 +821,7 @@ namespace ArcMapAI
                 segment.Algorithm = esriColorRampAlgorithm.esriCIELabAlgorithm;
                 segment.FromColor = ParseColor(colors[i - 1]);
                 segment.ToColor = ParseColor(colors[i]);
-                segment.Size = 64;
+                segment.Size = Math.Max(2, size);
                 bool created;
                 segment.CreateRamp(out created);
                 if (!created)
@@ -489,7 +829,7 @@ namespace ArcMapAI
                 multi.AddRamp(segment);
             }
             IColorRamp result = (IColorRamp)multi;
-            result.Size = 255;
+            result.Size = size;
             bool multiCreated;
             result.CreateRamp(out multiCreated);
             if (!multiCreated)

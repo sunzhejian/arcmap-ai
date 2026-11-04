@@ -169,6 +169,68 @@ def set_vector_symbology(
 
 
 @mcp.tool()
+def set_graduated_colors(
+    layer: str,
+    field: str,
+    class_count: int = 5,
+    method: str = "quantile",
+    color_ramp: str = "spectral",
+    colors: list[str] | None = None,
+    outline_color: str = "#FFFFFF",
+    line_width: float = 0.6,
+    marker_size: float = 6.0,
+) -> dict[str, Any]:
+    """按数值字段做分级配色专题图。先用 get_layer_fields 确认数值字段；不修改源数据。
+
+    method 可选 quantile（分位数）或 equal-interval（等间距）；
+    color_ramp 可选 spectral、blue-red、terrain、viridis、warm、cool、grayscale；
+    colors 可传 2-8 个十六进制颜色来自定义分级色带。
+    """
+    if not 2 <= class_count <= 10:
+        raise ValueError("class_count 必须在 2-10 之间")
+    if method not in {"quantile", "equal-interval"}:
+        raise ValueError("method 必须为 quantile 或 equal-interval")
+    valid_ramps = {"spectral", "blue-red", "terrain", "viridis", "warm", "cool", "grayscale"}
+    if not colors and color_ramp not in valid_ramps:
+        raise ValueError(f"color_ramp 必须为 {sorted(valid_ramps)} 之一")
+    if colors is not None and not 2 <= len(colors) <= 8:
+        raise ValueError("colors 需要 2-8 个十六进制颜色")
+    return _execute("set_graduated_colors", {
+        "layer": layer,
+        "field": field,
+        "class_count": class_count,
+        "method": method,
+        "color_ramp": color_ramp,
+        "colors": colors,
+        "outline_color": outline_color,
+        "line_width": line_width,
+        "marker_size": marker_size,
+    })
+
+
+@mcp.tool()
+def set_unique_value_colors(
+    layer: str,
+    field: str,
+    colors: list[str] | None = None,
+    outline_color: str = "#FFFFFF",
+    line_width: float = 0.5,
+    marker_size: float = 6.0,
+) -> dict[str, Any]:
+    """按分类字段为每个唯一值自动分配颜色，制作唯一值专题图；不修改源数据。"""
+    if colors is not None and not 2 <= len(colors) <= 8:
+        raise ValueError("colors 需要 2-8 个十六进制颜色")
+    return _execute("set_unique_value_colors", {
+        "layer": layer,
+        "field": field,
+        "colors": colors,
+        "outline_color": outline_color,
+        "line_width": line_width,
+        "marker_size": marker_size,
+    })
+
+
+@mcp.tool()
 def set_layer_labels(
     layer: str,
     field: str = "",

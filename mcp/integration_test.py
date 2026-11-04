@@ -98,6 +98,20 @@ async def _exercise_mcp(server_path: pathlib.Path, environment: dict[str, str]) 
             assert not styled.isError, _blob(styled)
             assert '"tool": "set_raster_symbology"' in _blob(styled), _blob(styled)
 
+            graduated = await session.call_tool("set_graduated_colors", {
+                "layer": "mosaic1",
+                "field": "AREA",
+                "class_count": 5,
+                "method": "quantile",
+            })
+            assert not graduated.isError, _blob(graduated)
+
+            unique = await session.call_tool("set_unique_value_colors", {
+                "layer": "mosaic1",
+                "field": "NAME",
+            })
+            assert not unique.isError, _blob(unique)
+
             export = await session.call_tool("export_map", {"output_path": "mock.png", "format": "png", "dpi": 300})
             assert export.isError, _blob(export)
             assert "已存在" in _blob(export), _blob(export)
@@ -139,7 +153,10 @@ def main() -> None:
         assert MockBridgeHandler.calls[2]["arguments"]["where_clause"] == "NAME = '松花江'"
         assert MockBridgeHandler.calls[3]["tool"] == "set_raster_symbology"
         assert MockBridgeHandler.calls[3]["arguments"]["color_ramp"] == "terrain"
-        assert MockBridgeHandler.calls[4]["tool"] == "export_map"
+        assert MockBridgeHandler.calls[4]["tool"] == "set_graduated_colors"
+        assert MockBridgeHandler.calls[4]["arguments"]["field"] == "AREA"
+        assert MockBridgeHandler.calls[5]["tool"] == "set_unique_value_colors"
+        assert MockBridgeHandler.calls[6]["tool"] == "export_map"
         print(json.dumps({
             "integration": "ok",
             "mock_bridge": True,

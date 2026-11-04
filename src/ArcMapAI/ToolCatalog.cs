@@ -33,6 +33,27 @@ namespace ArcMapAI
                 { "marker_size", Parameter("number", "点符号大小，2-50，默认 6") },
                 { "transparency", Parameter("integer", "图层透明度，0-100，默认 0") }
             }, new[] { "layer" })));
+            tools.Add(Tool("set_graduated_colors", "按数值字段制作分级配色专题图。使用前先 get_layer_fields 确认数值字段；默认分位数 5 级。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "layer", Parameter("string", "矢量图层名称或 path") },
+                { "field", Parameter("string", "数值字段名，例如 AREA、POPULATION") },
+                { "class_count", Parameter("integer", "分级数，2-10，默认 5") },
+                { "method", EnumParameter("分级方法，默认 quantile 分位数", "quantile", "equal-interval") },
+                { "color_ramp", EnumParameter("内置色带；传 colors 时自定义颜色优先", "spectral", "blue-red", "terrain", "viridis", "warm", "cool", "grayscale") },
+                { "colors", StringArrayParameter("可选的自定义分级色带，2-8 个十六进制颜色") },
+                { "outline_color", Parameter("string", "面描边色，十六进制，默认 #FFFFFF") },
+                { "line_width", Parameter("number", "线宽或描边宽度，0.1-20，默认 0.6") },
+                { "marker_size", Parameter("number", "点时点大小，2-50，默认 6") }
+            }, new[] { "layer", "field" })));
+            tools.Add(Tool("set_unique_value_colors", "按分类字段制作唯一值配色专题图，每个唯一值自动分配不同颜色。分类数超过 64 时会拒绝。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "layer", Parameter("string", "矢量图层名称或 path") },
+                { "field", Parameter("string", "分类字段名，例如 NAME、TYPE") },
+                { "colors", StringArrayParameter("可选的颜色序列，每个类别依次使用；不传则自动生成") },
+                { "outline_color", Parameter("string", "面描边色，十六进制，默认 #FFFFFF") },
+                { "line_width", Parameter("number", "线宽或描边宽度，0.1-20，默认 0.5") },
+                { "marker_size", Parameter("number", "点时点大小，2-50，默认 6") }
+            }, new[] { "layer", "field" })));
             tools.Add(Tool("set_layer_labels", "开启或关闭矢量图层标注，可按字段设置标注颜色和字号；仅修改当前 MXD 显示。", ObjectSchema(new Dictionary<string, object>
             {
                 { "layer", Parameter("string", "矢量图层名称或 path") },
