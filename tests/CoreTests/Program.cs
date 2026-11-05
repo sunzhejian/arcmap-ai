@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.IO;
 using ArcMapAI;
 
 namespace CoreTests
@@ -18,6 +19,7 @@ namespace CoreTests
                 TestQuickCommands();
                 TestCommandSorting();
                 TestCommandSuggestionLayout();
+                TestConversationMemory();
                 TestColorParsing();
                 TestClassificationBreaks();
                 TestThinkingRequest();
@@ -105,6 +107,76 @@ namespace CoreTests
                 new Size(630, 1259), 1070, 21, 17, 233, 14) == normal,
                 "相同宿主尺寸重复布局应保持稳定");
             Pass();
+        }
+
+        private static void TestConversationMemory()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "ArcMapAI-memory-" + Guid.NewGuid().ToString("N"));
+            string path = Path.Combine(directory, "current.json");
+            try
+            {
+                ConversationMemory memory = ConversationMemory.LoadFrom(path);
+                Assert(memory.Count == 0, "新会话记忆应为空");
+                Assert(memory.AppendExchange("查看当前图层", "当前共有 7 个图层。"), "会话记忆应保存成功");
+                Assert(memory.AppendExchange("给道路换色", "道路已改为蓝色。"), "第二会话记忆应保存成功");
+                Assert(memory.Count == 4, "两轮对话应保存四条消息");
+
+                ConversationMemory reloaded = ConversationMemory.LoadFrom(path);
+                Assert(reloaded.Count == 4, "会话记忆应能跨实例恢复");
+                Assert(reloaded.Turns[0].Role == "user" && reloaded.Turns[1].Role == "assistant",
+                    "恢复后的会话角色顺序错误");
+                List<ChatMemoryTurn> model = reloaded.ForModel();
+                Assert(model.Count == 4 && model[0].Text == "查看当前图层", "模型上下文恢复错误");
+                for (int index = 0; index < 55; index++)
+                    reloaded.AppendExchange("问题" + index, "回答" + index);
+                Assert(reloaded.Count <= ConversationMemory.MaximumTurns, "会话记忆条数未受限");
+                Assert(reloaded.Count % 2 == 0 && reloaded.Turns[0].Role == "user",
+                    "截断后必须保持完整问答对");
+
+                string large = new string('图', 24000);
+                ConversationMemory limited = ConversationMemory.LoadFrom(Path.Combine(directory, "limited.json"));
+                limited.AppendExchange(large, large);
+                limited.AppendExchange(large, large);
+                limited.AppendExchange(large, large);
+                Assert(limited.ForModel().Count > 0, "超长问答也必须保留最近一轮记忆");
+                Assert(limited.ForModel().Count <= ConversationMemory.ModelTurnLimit,
+                    "模型记忆轮数未受限");
+                List<ChatMemoryTurn> recent = limited.ForModel();
+                int characters = 0;
+                foreach (ChatMemoryTurn turn in recent) characters += turn.Text.Length;
+                Assert(characters <= ConversationMemory.ModelCharacterLimit + 64,
+                    "模型记忆字符数未受限");
+
+                string sessionsDirectory = directory + "-sessions";
+                ConversationStore store = ConversationStore.LoadFrom(sessionsDirectory);
+                ConversationMemory firstSession = store.Current;
+                Assert(firstSession.AppendExchange("第一段会话", "第一段回答"), "首会话保存失败");
+                string firstPath = firstSession.FilePath;
+                ConversationMemory secondSession = store.StartNew();
+                Assert(secondSession.FilePath != firstPath, "新会话必须使用独立文件");
+                Assert(secondSession.AppendExchange("第二段会话", "第二段回答"), "新会话保存失败");
+                File.SetLastWriteTimeUtc(secondSession.FilePath, DateTime.UtcNow.AddSeconds(1));
+
+                List<ConversationSessionInfo> history = store.ListSessions();
+                Assert(history.Count == 2, "新开会话不能覆盖旧会话，历史应有两条");
+                ConversationStore reopenedStore = ConversationStore.LoadFrom(sessionsDirectory);
+                Assert(reopenedStore.Current.Title == "第二段会话", "重启后应恢复最近会话");
+                Assert(reopenedStore.Open(firstPath), "应能重新打开旧会话");
+                Assert(reopenedStore.Current.Turns[0].Text == "第一段会话", "旧会话内容恢复错误");
+                try { Directory.Delete(sessionsDirectory, true); } catch { }
+
+                File.WriteAllText(path, "{not valid json");
+                ConversationMemory corrupt = ConversationMemory.LoadFrom(path);
+                Assert(corrupt.Count == 0 && !String.IsNullOrEmpty(corrupt.LastError),
+                    "损坏的会话文件应安全回退并记录错误");
+                Assert(Directory.GetFiles(directory, "current.json.corrupt-*").Length == 1,
+                    "损坏的会话文件应留备份");
+                Pass();
+            }
+            finally
+            {
+                try { if (Directory.Exists(directory)) Directory.Delete(directory, true); } catch { }
+            }
         }
 
         private static void TestColorParsing()

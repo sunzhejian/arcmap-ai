@@ -24,6 +24,9 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
+    <Compile Include="..\..\src\ArcMapAI\AppLog.cs">
+      <Link>Source\AppLog.cs</Link>
+    </Compile>
     <Compile Include="..\..\src\ArcMapAI\JsonUtil.cs">
       <Link>Source\JsonUtil.cs</Link>
     </Compile>
@@ -44,6 +47,12 @@
     </Compile>
     <Compile Include="..\..\src\ArcMapAI\LlmSettings.cs">
       <Link>Source\LlmSettings.cs</Link>
+    </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ConversationMemory.cs">
+      <Link>Source\ConversationMemory.cs</Link>
+    </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ConversationStore.cs">
+      <Link>Source\ConversationStore.cs</Link>
     </Compile>
     <Compile Include="..\..\src\ArcMapAI\CommandSuggestionLayout.cs">
       <Link>Source\CommandSuggestionLayout.cs</Link>

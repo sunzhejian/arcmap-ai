@@ -82,6 +82,8 @@
     <Compile Include="ArcMapAIInfo.cs" />
     <Compile Include="AppLog.cs" />
     <Compile Include="ChatFileAttachment.cs" />
+    <Compile Include="ConversationMemory.cs" />
+    <Compile Include="ConversationStore.cs" />
     <Compile Include="CommandSuggestionLayout.cs" />
     <Compile Include="FileTools.cs" />
     <Compile Include="JsonUtil.cs" />
@@ -100,6 +102,7 @@
     <Compile Include="QuickCommandUsage.cs" />
     <Compile Include="AiChatControl.cs" />
     <Compile Include="SettingsForm.cs" />
+    <Compile Include="ConversationHistoryForm.cs" />
     <Compile Include="AiDockableWindow.cs" />
     <Compile Include="OpenAiPanelButton.cs" />
   </ItemGroup>

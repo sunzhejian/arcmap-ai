@@ -16,6 +16,8 @@ namespace ArcMapAI
         private readonly Button _send = new Button();
         private readonly Label _status = new Label();
         private readonly LlmAgent _agent = new LlmAgent();
+        private readonly ConversationStore _sessions = ConversationStore.Load();
+        private ConversationMemory _memory;
         private readonly ComboBox _modelSelector = new ComboBox();
         private readonly ListBox _commandList = new ListBox();
         private readonly Label _commandResizeHandle = new Label();
@@ -52,10 +54,91 @@ namespace ArcMapAI
             BackColor = Color.FromArgb(246, 248, 251);
             Font = new Font("Microsoft YaHei UI", 9F);
             DoubleBuffered = true;
+            _memory = _sessions.Current;
             SuspendLayout();
             BuildUi();
             ResumeLayout(true);
-            AppendMessage("ArcMap AI", "输入 /ai 选择 GIS 指令，Ctrl+V 可粘贴截图或文件。Enter 发送，Shift+Enter 换行。", Color.FromArgb(35, 46, 62));
+            RestoreConversation();
+        }
+
+        private void RestoreConversation()
+        {
+            RenderConversation("已恢复上次保存的 ");
+        }
+
+        private void RenderConversation(string restoredPrefix)
+        {
+            List<ChatMemoryTurn> turns = _memory.Turns;
+            _agent.RestoreHistory(_memory.ForModel());
+            _history.Clear();
+            if (turns.Count == 0)
+            {
+                AppendMessage("ArcMap AI", "输入 /ai 选择 GIS 指令，Ctrl+V 可粘贴截图或文件。Enter 发送，Shift+Enter 换行。会话会在本机自动保存。", Color.FromArgb(35, 46, 62));
+                if (!String.IsNullOrEmpty(_memory.LastError))
+                    _status.Text = _memory.LastError;
+                return;
+            }
+            AppendMessage("会话记忆", restoredPrefix + (turns.Count / 2) + " 轮对话；点击“新对话”可新开，点击“历史”可切换。", Color.Gray);
+            foreach (ChatMemoryTurn turn in turns)
+            {
+                bool user = String.Equals(turn.Role, "user", StringComparison.OrdinalIgnoreCase);
+                AppendMessage(user ? "你" : "ArcMap AI", turn.Text,
+                    user ? Color.FromArgb(24, 87, 164) : Color.FromArgb(35, 46, 62));
+            }
+        }
+
+        private void StartNewConversation()
+        {
+            if (_cancellation != null)
+            {
+                _status.Text = "正在处理当前请求，完成后再开始新对话";
+                return;
+            }
+            _memory = _sessions.StartNew();
+            _agent.Reset();
+            ClearAttachedImage();
+            ClearAttachedFiles();
+            _history.Clear();
+            AppendMessage("ArcMap AI", "新对话已开始。旧会话已保留，可从“历史”重新打开。", Color.Gray);
+            _status.Text = "新会话 · 输入 /ai 选择 GIS 指令";
+            _input.Focus();
+        }
+
+        private void ShowConversationHistory()
+        {
+            if (_cancellation != null)
+            {
+                _status.Text = "正在处理当前请求，完成后再查看历史";
+                return;
+            }
+            List<ConversationSessionInfo> sessions = _sessions.ListSessions();
+            if (sessions.Count == 0)
+            {
+                _status.Text = "还没有已保存的历史会话";
+                return;
+            }
+            using (ConversationHistoryForm form = new ConversationHistoryForm(sessions, _memory.FilePath))
+            {
+                if (form.ShowDialog(FindForm()) != DialogResult.OK || form.SelectedSession == null)
+                    return;
+                if (String.Equals(form.SelectedSession.FilePath, _memory.FilePath,
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    _status.Text = "已是当前会话";
+                    return;
+                }
+                if (!_sessions.Open(form.SelectedSession.FilePath))
+                {
+                    _status.Text = "该会话没有可恢复的内容";
+                    return;
+                }
+                _memory = _sessions.Current;
+                ClearAttachedImage();
+                ClearAttachedFiles();
+                RenderConversation("已打开历史会话，共 ");
+                _status.Text = "已打开历史会话 · " + (_memory.Count / 2) + " 轮";
+                _input.Focus();
+            }
         }
 
         private void BuildUi()
@@ -98,15 +181,22 @@ namespace ArcMapAI
             settings.Location = new Point(header.Width - 64, 7);
             settings.Click += delegate { OpenSettings(false); };
             header.Controls.Add(settings);
-            Button clear = MakeHeaderButton("清空");
+            Button clear = MakeHeaderButton("新对话");
             clear.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             clear.Location = new Point(header.Width - 126, 7);
-            clear.Click += delegate { _history.Clear(); _agent.Reset(); AppendMessage("ArcMap AI", "新对话已开始。", Color.Gray); };
+            clear.Click += delegate { StartNewConversation(); };
             header.Controls.Add(clear);
+            Button history = MakeHeaderButton("历史");
+            history.Width = 44;
+            history.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            history.Location = new Point(header.Width - 174, 7);
+            history.Click += delegate { ShowConversationHistory(); };
+            header.Controls.Add(history);
             header.Resize += delegate
             {
                 settings.Left = header.ClientSize.Width - settings.Width - 8;
                 clear.Left = settings.Left - clear.Width - 4;
+                history.Left = clear.Left - history.Width - 4;
             };
             root.Controls.Add(header, 0, 0);
 
@@ -125,8 +215,9 @@ namespace ArcMapAI
                 if (activeSettings.ActiveModelId == selected.Id) return;
                 activeSettings.ActiveModelId = selected.Id;
                 activeSettings.Save("");
-                _agent.Reset();
-                _status.Text = "已切换模型：" + selected.Label;
+                int restored = _agent.RestoreHistory(_memory.ForModel());
+                _status.Text = "已切换模型：" + selected.Label +
+                    (restored == 0 ? "" : " · 已保留会话记忆");
             };
             modelBar.Controls.Add(_modelSelector);
             Button addModel = MakeHeaderButton("添加模型");
@@ -835,6 +926,8 @@ namespace ArcMapAI
             _status.Text = AiBridgeExtension.Server == null
                 ? "本地桥未启动"
                 : "本地桥就绪 · 127.0.0.1:" + AiBridgeExtension.Server.Port;
+            if (_memory.Count > 0)
+                _status.Text += " · 记忆 " + (_memory.Count / 2) + " 轮";
         }
 
         private async void InputKeyDown(object sender, KeyEventArgs e)
@@ -925,7 +1018,14 @@ namespace ArcMapAI
             {
                 string answer = await _agent.RunAsync(prompt, image, progress, _cancellation.Token);
                 AppendMessage("ArcMap AI", answer, Color.FromArgb(35, 46, 62));
-                _status.Text = "完成";
+                bool saved = _memory.AppendExchange(display.ToString(), answer);
+                if (saved)
+                    _status.Text = "完成 · 会话已保存";
+                else
+                {
+                    AppLog.Error("memory", _memory.LastError);
+                    _status.Text = "完成，但会话记忆保存失败";
+                }
             }
             catch (OperationCanceledException)
             {
