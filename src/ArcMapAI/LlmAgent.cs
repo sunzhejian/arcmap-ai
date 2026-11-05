@@ -75,6 +75,7 @@ namespace ArcMapAI
             long round = 0;
             long completedToolRounds = 0;
             int replicationNudges = 0;
+            ToolCallGuard callGuard = new ToolCallGuard();
             bool replication = userText != null &&
                 userText.IndexOf("【全方位复刻任务", StringComparison.Ordinal) >= 0;
             while (true)
@@ -109,7 +110,15 @@ namespace ArcMapAI
                 object content;
                 historyMessage["content"] = message.TryGetValue("content", out content) ? content : null;
                 if (toolCalls.Count > 0)
+                {
                     historyMessage["tool_calls"] = toolCalls;
+                    // The response above has already consumed the previous tool
+                    // round. Compact before appending the new assistant tool call,
+                    // so one long agent run cannot grow the request payload forever.
+                    int compactedMidRun = LlmContext.Compact(_messages);
+                    if (compactedMidRun > 0)
+                        AppLog.Info("context", "completed tool messages compacted mid-run: " + compactedMidRun);
+                }
                 _messages.Add(historyMessage);
                 if (toolCalls.Count == 0)
                 {
@@ -144,8 +153,19 @@ namespace ArcMapAI
                     try { arguments = JsonUtil.Object(argumentsJson) ?? new Dictionary<string, object>(); }
                     catch (Exception ex) { argumentError = "工具参数不是有效 JSON 对象: " + ex.Message; }
                     progress.Report("执行 ArcMap 工具: " + name);
+                    ToolCallRepetition repetition = callGuard.Check(name, arguments);
                     object toolPayload;
-                    if (argumentError != null)
+                    if (repetition.LimitReached)
+                    {
+                        toolPayload = new Dictionary<string, object>
+                        {
+                            { "ok", false },
+                            { "error", "相同工具与参数已连续调用 " + repetition.Count + " 次，本次未执行，以避免无效循环。请检查上一次结果，调整参数或工具；若任务无法继续，请如实说明阻塞。" },
+                            { "blocked_repetition", true },
+                            { "repeat_count", repetition.Count }
+                        };
+                    }
+                    else if (argumentError != null)
                     {
                         toolPayload = new Dictionary<string, object> { { "ok", false }, { "error", argumentError } };
                     }

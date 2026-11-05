@@ -114,7 +114,7 @@ namespace ArcMapAI
             tools.Add(Tool("clear_selection", "清除指定图层或整个地图的选择集。", ObjectSchema(new Dictionary<string, object> { { "layer", Parameter("string", "可选；为空则清除所有图层选择") } }, new string[0])));
             tools.Add(Tool("add_feature_layer", "把本地 Shapefile、文件地理数据库要素类或常见栅格数据加入当前地图；不会移动或修改源数据。", ObjectSchema(new Dictionary<string, object> { { "data_path", Parameter("string", "完整路径，如 C:\\data\\road.shp 或 C:\\data\\city.gdb\\road") }, { "layer_name", Parameter("string", "可选的显示名称") } }, new[] { "data_path" })));
             tools.Add(Tool("remove_layer", "从当前 MXD 移除图层，不删除磁盘数据。执行前应得到用户明确同意。", ObjectSchema(new Dictionary<string, object> { { "layer", Parameter("string", "图层名称或 path") } }, new[] { "layer" })));
-            tools.Add(Tool("export_map", "将当前活动视图导出为 PNG、JPEG 或 PDF；为避免覆盖，目标文件必须不存在。", ObjectSchema(new Dictionary<string, object> { { "output_path", Parameter("string", "不存在的目标文件完整路径") }, { "format", EnumParameter("导出格式", "png", "jpeg", "pdf") }, { "dpi", Parameter("integer", "分辨率，72-600，默认 300") } }, new[] { "output_path" })));
+            tools.Add(Tool("export_map", "将当前活动视图导出为 PNG、JPEG 或 PDF；按目标 DPI 计算真实像素尺寸，PNG/JPEG 会回读校验宽高。为避免覆盖，目标文件必须不存在。", ObjectSchema(new Dictionary<string, object> { { "output_path", Parameter("string", "不存在的目标文件完整路径") }, { "format", EnumParameter("导出格式", "png", "jpeg", "pdf") }, { "dpi", Parameter("integer", "输出分辨率，72-600，默认 300；像素尺寸按屏幕 96 DPI 缩放") } }, new[] { "output_path" })));
             return tools;
         }
 

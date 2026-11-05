@@ -90,6 +90,8 @@
     <Compile Include="FileTools.cs" />
     <Compile Include="JsonUtil.cs" />
     <Compile Include="CartographyGuidelines.cs" />
+    <Compile Include="ExportGeometry.cs" />
+    <Compile Include="ToolCallGuard.cs" />
     <Compile Include="CartographyMath.cs" />
     <Compile Include="ToolCatalog.cs" />
     <Compile Include="MapToolExecutor.cs" />

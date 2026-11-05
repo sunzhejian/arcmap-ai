@@ -136,6 +136,10 @@ def main() -> None:
             }), encoding="utf-8")
             environment = os.environ.copy()
             environment["LOCALAPPDATA"] = temporary
+            environment["HTTP_PROXY"] = "http://127.0.0.1:1"
+            environment["HTTPS_PROXY"] = "http://127.0.0.1:1"
+            environment.pop("NO_PROXY", None)
+            environment.pop("no_proxy", None)
             anyio.run(_exercise_mcp, pathlib.Path(__file__).with_name("server.py"), environment)
 
             unauthorized = urllib.request.Request(

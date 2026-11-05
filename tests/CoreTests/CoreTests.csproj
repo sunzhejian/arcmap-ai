@@ -69,6 +69,12 @@
     <Compile Include="..\..\src\ArcMapAI\ToolCatalog.cs">
       <Link>Source\ToolCatalog.cs</Link>
     </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ExportGeometry.cs">
+      <Link>Source\ExportGeometry.cs</Link>
+    </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ToolCallGuard.cs">
+      <Link>Source\ToolCallGuard.cs</Link>
+    </Compile>
     <Compile Include="..\..\src\ArcMapAI\ChatImageAttachment.cs">
       <Link>Source\ChatImageAttachment.cs</Link>
     </Compile>

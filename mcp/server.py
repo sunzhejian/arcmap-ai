@@ -11,6 +11,9 @@ from mcp.server.fastmcp import FastMCP
 
 mcp = FastMCP("arcmap-ai")
 REQUEST_TIMEOUT_SECONDS = 180
+# The bridge is strictly loopback-only. A system proxy can intercept localhost
+# and return 502 even though ArcMap is healthy, so bypass it for every request.
+_LOOPBACK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def _state_path() -> pathlib.Path:
@@ -36,6 +39,24 @@ def _request(method: str, route: str, payload: dict[str, Any] | None = None) -> 
     host = state.get("host", "127.0.0.1")
     port = state["port"]
     token = state["token"]
+    process_id = state.get("process_id")
+    if os.name == "nt" and isinstance(process_id, int):
+        try:
+            import ctypes
+
+            synchronize = 0x00100000
+            handle = ctypes.windll.kernel32.OpenProcess(synchronize, False, process_id)
+            if handle:
+                ctypes.windll.kernel32.CloseHandle(handle)
+            else:
+                raise RuntimeError(
+                    f"ArcMap AI 桥状态已过期：进程 PID {process_id} 不存在。"
+                    "请重新启动 ArcMap 并打开 AI 面板；不会连接到旧状态中的端口。"
+                )
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            raise RuntimeError(f"无法验证 ArcMap AI 桥所属进程 PID {process_id}: {exc}") from exc
     body = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8")
     request = urllib.request.Request(
         f"http://{host}:{port}/{route.lstrip('/')}",
@@ -48,7 +69,7 @@ def _request(method: str, route: str, payload: dict[str, Any] | None = None) -> 
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+        with _LOOPBACK_OPENER.open(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
             data = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -1252,10 +1253,16 @@ namespace ArcMapAI
                 rasterSettings.ResampleRatio = 1;
             IActiveView view = document.ActiveView;
             tagRECT frame = view.ExportFrame;
-            if (frame.right <= frame.left || frame.bottom <= frame.top)
-                throw new InvalidOperationException("当前视图导出区域为空，请先正常显示地图视图。");
+            ExportDimensions dimensions = ExportGeometry.Calculate(
+                frame.right - frame.left, frame.bottom - frame.top, dpi);
+            // ExportFrame is a screen-sized rectangle. The device rectangle must
+            // scale with output DPI; using it unchanged only changes image metadata.
+            frame.left = 0;
+            frame.top = 0;
+            frame.right = dimensions.Width;
+            frame.bottom = dimensions.Height;
             IEnvelope pixelBounds = new EnvelopeClass();
-            pixelBounds.PutCoords(frame.left, frame.top, frame.right, frame.bottom);
+            pixelBounds.PutCoords(0, 0, dimensions.Width, dimensions.Height);
             export.PixelBounds = pixelBounds;
             bool exporting = false;
             try
@@ -1274,13 +1281,62 @@ namespace ArcMapAI
                 }
                 export.Cleanup();
             }
+            if (!File.Exists(outputPath))
+                throw new IOException("导出完成但未生成文件: " + outputPath);
+            Dictionary<string, object> verification = VerifyExport(outputPath, format, dimensions);
             return new Dictionary<string, object>
             {
                 { "output_path", outputPath },
                 { "format", format },
                 { "dpi", dpi },
-                { "bytes", new FileInfo(outputPath).Length }
+                { "width", dimensions.Width },
+                { "height", dimensions.Height },
+                { "screen_dpi", dimensions.ScreenDpi },
+                { "active_view", view is IPageLayout ? "layout" : "data" },
+                { "bytes", new FileInfo(outputPath).Length },
+                { "verification", verification }
             };
+        }
+
+        private static Dictionary<string, object> VerifyExport(string path, string format, ExportDimensions expected)
+        {
+            if (format == "pdf")
+            {
+                // No PDF parser is bundled. Report the successful ArcObjects export
+                // explicitly without inventing page dimensions or visual fidelity.
+                return new Dictionary<string, object>
+                {
+                    { "file_exists", true },
+                    { "dimensions_verified", false },
+                    { "note", "PDF 已由 ArcObjects 导出；未内置 PDF 页面尺寸/内容解析器，请打开文件复核。" }
+                };
+            }
+            try
+            {
+                using (Image image = Image.FromFile(path))
+                {
+                    if (image.Width != expected.Width || image.Height != expected.Height)
+                        throw new InvalidOperationException("导出像素尺寸校验失败：期望 " + expected.Width + "×" + expected.Height +
+                            "，实际 " + image.Width + "×" + image.Height + "。");
+                    return new Dictionary<string, object>
+                    {
+                        { "file_exists", true },
+                        { "dimensions_verified", true },
+                        { "actual_width", image.Width },
+                        { "actual_height", image.Height },
+                        { "horizontal_dpi", Math.Round(image.HorizontalResolution, 3) },
+                        { "vertical_dpi", Math.Round(image.VerticalResolution, 3) }
+                    };
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException("导出文件无法回读校验，请检查文件是否完整: " + path, ex);
+            }
         }
 
         private static List<LayerEntry> GetLayers(IMap map)

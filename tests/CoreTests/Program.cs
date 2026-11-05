@@ -20,6 +20,8 @@ namespace CoreTests
                 TestCommandSorting();
                 TestReplicationWorkflow();
                 TestLlmContext();
+                TestExportGeometry();
+                TestToolCallGuard();
                 TestToolCatalogCache();
                 TestCommandSuggestionLayout();
                 TestConversationMemory();
@@ -179,6 +181,58 @@ namespace CoreTests
             string longResult = LlmContext.LimitToolResult(new string('y', 13000));
             Assert(longResult.Length < 13000 && longResult.Contains("已截断"),
                 "超长工具结果必须截断并标记");
+            Pass();
+        }
+
+        private static void TestExportGeometry()
+        {
+            ExportDimensions normal = ExportGeometry.Calculate(1056, 816, 300);
+            Assert(normal.Width == 3300 && normal.Height == 2550,
+                "300 DPI 应按 96 DPI 屏幕矩形等比缩放");
+            Assert(normal.ScreenDpi == 96 && normal.OutputDpi == 300,
+                "导出几何应记录屏幕和目标 DPI");
+            ExportDimensions low = ExportGeometry.Calculate(1056, 816, 72);
+            Assert(low.Width == 792 && low.Height == 612, "72 DPI 导出尺寸计算错误");
+            Assert(ExportGeometry.Calculate(1056, 816, 96).Width == 1056,
+                "96 DPI 应保持原始像素宽度");
+            Assert(ExportGeometry.Calculate(1056, 816, 150).Width == 1650,
+                "非整数 DPI 比例应四舍五入到最近像素");
+            ExpectFailure(delegate { ExportGeometry.Calculate(0, 816, 300); },
+                "空导出区域必须拒绝");
+            ExpectFailure(delegate { ExportGeometry.Calculate(1056, 816, 71); },
+                "低于下限的 DPI 必须拒绝");
+            ExpectFailure(delegate { ExportGeometry.Calculate(1056, 816, 601); },
+                "超过上限的 DPI 必须拒绝");
+            ExpectFailure(delegate { ExportGeometry.Calculate(1056, 816, 300, 0); },
+                "屏幕 DPI 必须有效");
+            Pass();
+        }
+
+        private static void TestToolCallGuard()
+        {
+            ToolCallGuard guard = new ToolCallGuard();
+            Assert(guard.Check("get_map_info", "{}").Count == 1,
+                "首次工具调用应允许");
+            Assert(guard.Check("get_map_info", "{}").Count == 2,
+                "第二次相同调用仍应允许以便核验");
+            ToolCallRepetition blocked = guard.Check("get_map_info", "{}");
+            Assert(blocked.LimitReached && blocked.Count == 3,
+                "连续第三次相同调用应被拦截");
+            ToolCallRepetition changed = guard.Check("get_map_info", "{\"detail\":true}");
+            Assert(!changed.LimitReached && changed.Count == 1,
+                "参数变化后必须重置重复计数");
+            Assert(guard.Check("get_map_info", "{}").Count == 1,
+                "交替工具调用不应累计为连续重复");
+
+            ToolCallGuard semanticGuard = new ToolCallGuard();
+            Dictionary<string, object> first = JsonUtil.Object("{\"layer\":\"道路\"}");
+            Dictionary<string, object> sameWithWhitespace = JsonUtil.Object("{ \"layer\" : \"道路\" }");
+            semanticGuard.Check("get_layer_fields", first);
+            Assert(semanticGuard.Check("get_layer_fields", sameWithWhitespace).Count == 2,
+                "仅空格不同的参数应按相同调用计数");
+            Dictionary<string, object> different = JsonUtil.Object("{\"layer\":\"地铁线\"}");
+            Assert(semanticGuard.Check("get_layer_fields", different).Count == 1,
+                "语义参数变化应重置重复计数");
             Pass();
         }
 
