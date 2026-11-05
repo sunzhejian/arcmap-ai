@@ -116,6 +116,14 @@ def inspect_mxd(path: str) -> dict[str, Any]:
 
 
 @mcp.tool()
+def inspect_mxd_style(path: str) -> dict[str, Any]:
+    """只读提取参考 MXD 的高保真样式：数据框、图层顺序、renderer/符号颜色与尺寸、标注、透明度、
+    页面和布局元素，并生成结构化复刻清单。高保真复刻参考 MXD 时必须优先调用；
+    不切换当前文档、不修改参考文件。"""
+    return _execute("inspect_mxd_style", {"path": path})
+
+
+@mcp.tool()
 def open_mxd(path: str) -> dict[str, Any]:
     """在当前 ArcMap 中打开指定 MXD；不自动保存当前文档，仅用户明确要求时调用。"""
     return _execute("open_mxd", {"path": path})

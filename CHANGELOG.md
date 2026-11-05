@@ -2,10 +2,33 @@
 
 本项目的所有重要变更记录在此。版本号遵循语义化版本，Git 标签使用 `v` 前缀。
 
+## [0.14.0] - 2026-11-05
+
+### Added
+
+- 新增 `inspect_mxd_style` 工具（插件与 MCP 同步暴露，工具总数 25 → 26）：以 `IMapDocument` 只读打开参考 MXD，提取页面尺寸与单位、数据框与图层顺序、可见性、透明度、数据源、几何类型、Simple/UniqueValues/ClassBreaks renderer、marker/line/fill/text 符号颜色与尺寸、标注类（表达式、字段、字号、颜色、WhereClause）和布局元素（类型、边界、文字、地图比例），并生成结构化复刻清单。
+- 复刻清单每项携带 `category / target / status(pending|unsupported|failed) / reference_value / reason`，覆盖 reference、layout、data-frame、layer、renderer、symbol、label、layout-element、map-scale、verification、limitation 十一类。
+- 布局元素类型基于接口判定（MapFrame/MapSurroundFrame/TextElement/PictureElement/MarkerElement/LineElement/PolygonElement），不再输出不透明的 `__ComObject`。
+- 复刻协议（`ReplicationWorkflow`）升级：`.mxd` 参考必须优先调用 `inspect_mxd_style`；清单存在时必须以它为基准逐项核对；符号颜色、字号、线宽、透明度优先采用参考原始数值；最终汇报必须逐项 `done / failed / unsupported`，严禁把 unsupported 写成完成。
+- 提取上限护栏：renderer 类 ≤64、布局元素 ≤100、标注类 ≤8，超限项降级为 unsupported 并如实说明。
+
+### Guarantees
+
+- 参考文件保证只读：不切换当前 ArcMap 文档，不保存参考 MXD；结果显式返回 `read_only / current_document_modified=false / reference_file_modified=false`。
+- `unsupported_renderer_count` 大于 0 时结果自带说明：不得声称完整高保真复刻。栅格 renderer 的色带/拉伸参数本版未纳入。
+
+### Verification
+
+- C# 核心断言 319 项通过（新增 72 项：参考样式模型序列化、复刻清单类别与状态、工具目录含 `inspect_mxd_style`、复刻协议断言）。
+- MCP 26 工具发现；模拟桥 7 次调用、安装器 6 项测试通过。
+- 实机验收（真实参考 MXD `chp4_ex1_result.mxd`，7 图层/1 数据框/GCS_Krasovsky_1940/A4 页面）：成功提取填充色 `#EBF7D0`/`#C3FADF`、描边 `#6E6E6E` 0.4、标注表达式 `[NAME]` 字号 8、地图比例 1:400000、MapFrame 边界；5 个栅格图层如实标记 unsupported；清单 29 项（23 pending / 6 unsupported）。
+- 参考文件 mtime 与内容未变；不存在的文件与非 .mxd 路径均返回明确错误。
+- 10 次连续 `inspect_mxd_style` 调用平均 191 ms（每次完整打开 MXD 的正常开销），ArcMap 全程存活且响应。
+- v0.14.0 已安装并运行，SHA256 `f911c2c5...`。
+
 ## [Unreleased]
 
-- 长期路线图已重排为：v0.13.1 稳定与导出正确性 → v0.14.0 高保真复刻 → v0.15.0 只读空间分析 → v0.16.0 新数据产出 → v1.0.0 发布基线。
-- 下一版进入 v0.14.0：读取参考 MXD 的 renderer、符号、标注与布局参数，建立高保真复刻清单和属性/视觉双核验。
+- 下一阶段 v0.15.0：只读空间分析（缓冲区、叠加统计、字段汇总）。
 
 ## [0.13.1] - 2026-11-05
 

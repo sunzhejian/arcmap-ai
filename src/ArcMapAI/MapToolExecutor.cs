@@ -54,6 +54,7 @@ namespace ArcMapAI
                 case "list_directory": return FileTools.ListDirectory(args);
                 case "read_text_file": return FileTools.ReadTextFile(args);
                 case "inspect_mxd": return FileTools.InspectMxd(args);
+                case "inspect_mxd_style": return MxdStyleReader.InspectMxdStyle(args);
                 case "open_mxd": return FileTools.OpenMxd(args);
                 case "copy_file": return FileTools.CopyFile(args);
                 case "delete_file": return FileTools.DeleteFile(args);

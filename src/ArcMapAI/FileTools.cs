@@ -21,8 +21,8 @@ namespace ArcMapAI
         public static bool RunsWithoutDocument(string tool)
         {
             return tool == "get_cartography_guidelines" || tool == "list_directory" ||
-                tool == "read_text_file" || tool == "inspect_mxd" || tool == "open_mxd" ||
-                tool == "copy_file" || tool == "delete_file";
+                tool == "read_text_file" || tool == "inspect_mxd" || tool == "inspect_mxd_style" ||
+                tool == "open_mxd" || tool == "copy_file" || tool == "delete_file";
         }
 
         public static object ListDirectory(IDictionary<string, object> args)

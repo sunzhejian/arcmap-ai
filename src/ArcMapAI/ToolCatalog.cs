@@ -7,7 +7,7 @@ namespace ArcMapAI
         private static readonly List<Dictionary<string, object>> CachedTools = BuildOpenAiTools();
 
         // The schema is immutable after startup. Reusing it avoids rebuilding
-        // 25 nested dictionaries on every Agent tool round.
+        // 26 nested dictionaries on every Agent tool round.
         public static List<Dictionary<string, object>> CreateOpenAiTools()
         {
             return CachedTools;
@@ -31,6 +31,10 @@ namespace ArcMapAI
             tools.Add(Tool("inspect_mxd", "不切换当前 ArcMap 文档，只读取指定 MXD 的数据框、图层、类型、可见性和文件元数据。", ObjectSchema(new Dictionary<string, object>
             {
                 { "path", Parameter("string", "MXD 文件绝对路径") }
+            }, new[] { "path" })));
+            tools.Add(Tool("inspect_mxd_style", "只读提取参考 MXD 的高保真样式：数据框、图层顺序、renderer/符号颜色与尺寸、标注、透明度、页面和布局元素，并生成复刻清单；不切换文档、不修改参考文件。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "path", Parameter("string", "参考 MXD 文件绝对路径") }
             }, new[] { "path" })));
             tools.Add(Tool("open_mxd", "在当前 ArcMap 中打开指定 MXD。不会自动保存当前文档；有未保存修改时由 ArcMap 弹出确认。仅用户明确要求打开/切换文档时调用。", ObjectSchema(new Dictionary<string, object>
             {

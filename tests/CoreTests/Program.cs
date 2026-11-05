@@ -22,6 +22,8 @@ namespace CoreTests
                 TestLlmContext();
                 TestExportGeometry();
                 TestToolCallGuard();
+                TestReferenceStyleModel();
+                TestReferenceStyleChecklist();
                 TestToolCatalogCache();
                 TestCommandSuggestionLayout();
                 TestConversationMemory();
@@ -109,8 +111,11 @@ namespace CoreTests
                 ChatImageAttachment image = ChatImageAttachment.FromImage(bitmap);
                 string prompt = ReplicationWorkflow.BuildPrompt("照这张图复刻", image, files);
                 Assert(prompt.Contains("【全方位复刻任务"), "复刻任务标题缺失");
+                Assert(prompt.Contains("inspect_mxd_style"), "复刻协议必须优先高保真样式提取");
                 Assert(prompt.Contains("inspect_mxd") && prompt.Contains("read_text_file") &&
                     prompt.Contains("add_feature_layer"), "复刻协议缺少参考读取工具");
+                Assert(prompt.Contains("done / failed / unsupported"),
+                    "复刻协议必须强制逐项状态汇报");
                 Assert(prompt.Contains("get_map_info") && prompt.Contains("get_layer_fields") &&
                     prompt.Contains("compose_map_layout") && prompt.Contains("export_map"),
                     "复刻协议缺少执行/核验步骤");
@@ -236,11 +241,204 @@ namespace CoreTests
             Pass();
         }
 
+        private static void TestReferenceStyleModel()
+        {
+            ReferenceStyleSnapshot snapshot = new ReferenceStyleSnapshot
+            {
+                Path = @"C:\ref\map.mxd",
+                SizeBytes = 2048,
+                PageWidth = 210,
+                PageHeight = 297,
+                PageUnits = "esriCentimeters",
+                UnsupportedRendererCount = 1
+            };
+            ReferenceDataFrameStyle frame = new ReferenceDataFrameStyle
+            {
+                Index = 0,
+                Name = "图层",
+                SpatialReference = "GCS_WGS_1984"
+            };
+            ReferenceLayerStyle layer = new ReferenceLayerStyle
+            {
+                Name = "道路",
+                Path = "0",
+                Type = "feature",
+                Visible = true,
+                GeometryType = "esriGeometryPolyline"
+            };
+            ReferenceRendererStyle renderer = new ReferenceRendererStyle
+            {
+                RendererType = "unique-values",
+                Field = "CLASS",
+                ClassCount = 2
+            };
+            ReferenceSymbolStyle symbol = new ReferenceSymbolStyle
+            {
+                SymbolType = "line",
+                Color = "#333333",
+                HasSize = true,
+                Size = 1.25,
+                Value = "主干路",
+                Label = "主干路"
+            };
+            renderer.Symbols.Add(symbol);
+            layer.Renderer = renderer;
+            ReferenceLabelStyle label = new ReferenceLabelStyle
+            {
+                Enabled = true,
+                ClassName = "默认",
+                Expression = "[NAME]",
+                Field = "NAME",
+                FontSize = 8,
+                Color = "#333333"
+            };
+            layer.Labels.Add(label);
+            frame.Layers.Add(layer);
+            frame.LayerCount = 1;
+            snapshot.DataFrames.Add(frame);
+            ReferenceLayoutElementStyle element = new ReferenceLayoutElementStyle
+            {
+                Name = "ArcMapAI 标题",
+                ElementType = "TextElement",
+                Text = "研究区地图",
+                FontSize = 20,
+                Color = "#000000",
+                HasMapScale = true,
+                MapScale = 250000
+            };
+            snapshot.LayoutElements.Add(element);
+            snapshot.ExtractedSymbolCount = 1;
+
+            Dictionary<string, object> result = snapshot.ToDictionary();
+            Assert(Convert.ToBoolean(result["read_only"]), "快照必须标记只读");
+            Assert(Convert.ToString(result["note"]).Contains("不得声称完整高保真复刻"),
+                "快照必须包含高保真免责说明");
+            Assert(Convert.ToInt32(result["unsupported_renderer_count"]) == 1, "未支持 renderer 数错误");
+            Assert(Convert.ToInt32(result["data_frame_count"]) == 1, "数据框数量错误");
+            Assert(Convert.ToInt32(result["layout_element_count"]) == 1, "布局元素数量错误");
+            string json = JsonUtil.Serialize(result);
+            Assert(json.Contains("#333333") && json.Contains("主干路"), "符号颜色与值未序列化");
+            Assert(json.Contains("[NAME]") && json.Contains("250000"), "标注表达式与比例未序列化");
+
+            List<object> frames = (List<object>)result["data_frames"];
+            Dictionary<string, object> frameRow = (Dictionary<string, object>)frames[0];
+            Assert(Convert.ToString(frameRow["spatial_reference"]) == "GCS_WGS_1984", "数据框坐标系错误");
+            List<object> layers = (List<object>)frameRow["layers"];
+            Dictionary<string, object> layerRow = (Dictionary<string, object>)layers[0];
+            Assert(Convert.ToBoolean(layerRow["visible"]), "图层可见性丢失");
+            Dictionary<string, object> rendererRow = (Dictionary<string, object>)layerRow["renderer"];
+            Assert(Convert.ToString(rendererRow["renderer_type"]) == "unique-values", "renderer 类型丢失");
+            List<object> symbols = (List<object>)rendererRow["symbols"];
+            Dictionary<string, object> symbolRow = (Dictionary<string, object>)symbols[0];
+            Assert(Convert.ToDouble(symbolRow["size"]) == 1.25, "符号尺寸丢失");
+            Assert(!symbolRow.ContainsKey("outline_width"), "未设置描边时不应输出 outline_width");
+            Assert(!symbolRow.ContainsKey("break_value"), "未设置断点时不应输出 break_value");
+            Pass();
+        }
+
+        private static void TestReferenceStyleChecklist()
+        {
+            List<ReplicationChecklistItem> failed = ReferenceStyleChecklist.Build(null);
+            Assert(failed.Count == 1 && failed[0].Status == "failed",
+                "空快照必须生成 failed 项而不是空清单");
+
+            ReferenceStyleSnapshot snapshot = new ReferenceStyleSnapshot
+            {
+                PageWidth = 210,
+                PageHeight = 297,
+                PageUnits = "esriCentimeters",
+                UnsupportedRendererCount = 1
+            };
+            ReferenceDataFrameStyle frame = new ReferenceDataFrameStyle { Name = "图层" };
+            ReferenceLayerStyle layer = new ReferenceLayerStyle { Name = "道路", Type = "feature" };
+            layer.Renderer = new ReferenceRendererStyle
+            {
+                RendererType = "class-breaks",
+                Field = "WIDTH",
+                ClassCount = 5
+            };
+            layer.Renderer.Symbols.Add(new ReferenceSymbolStyle
+            {
+                SymbolType = "fill",
+                Color = "#2166AC",
+                Value = "0",
+                HasSize = false
+            });
+            layer.Labels.Add(new ReferenceLabelStyle
+            {
+                Enabled = true,
+                ClassName = "road3",
+                Expression = "[NAME]",
+                FontSize = 8,
+                Color = "#333333"
+            });
+            frame.Layers.Add(layer);
+            frame.LayerCount = 1;
+            snapshot.DataFrames.Add(frame);
+            ReferenceLayoutElementStyle element = new ReferenceLayoutElementStyle
+            {
+                Name = "主图框",
+                ElementType = "MapFrame",
+                HasMapScale = true,
+                MapScale = 100000
+            };
+            snapshot.LayoutElements.Add(element);
+
+            List<ReplicationChecklistItem> items = ReferenceStyleChecklist.Build(snapshot);
+            Assert(items.Count > 0, "快照应生成复刻清单");
+            HashSet<string> categories = new HashSet<string>(StringComparer.Ordinal);
+            foreach (ReplicationChecklistItem item in items)
+            {
+                Assert(!String.IsNullOrEmpty(item.Category), "清单类别不能为空");
+                Assert(!String.IsNullOrEmpty(item.Status), "清单状态不能为空");
+                Assert(!String.IsNullOrEmpty(item.Target), "清单目标不能为空");
+                categories.Add(item.Category);
+                Dictionary<string, object> row = item.ToDictionary();
+                Assert(row.ContainsKey("status") && row.ContainsKey("reference_value"),
+                    "清单行必须序列化状态与参考值");
+            }
+            foreach (string required in new[] { "layout", "data-frame", "layer", "renderer", "symbol",
+                "label", "layout-element", "map-scale", "verification", "limitation" })
+            {
+                Assert(categories.Contains(required), "缺少清单类别: " + required);
+            }
+
+            ReplicationChecklistItem limitation = Array.Find(items.ToArray(),
+                delegate(ReplicationChecklistItem i) { return i.Category == "limitation"; });
+            Assert(limitation != null && limitation.Status == "unsupported",
+                "存在未支持 renderer 时必须输出 unsupported 局限项");
+            ReplicationChecklistItem mapScale = Array.Find(items.ToArray(),
+                delegate(ReplicationChecklistItem i) { return i.Category == "map-scale"; });
+            Assert(mapScale != null && mapScale.ReferenceValue.Contains("100000"),
+                "地图比例必须进入清单参考值");
+
+            ReferenceLayerStyle unsupportedLayer = new ReferenceLayerStyle { Name = "影像", Type = "raster" };
+            unsupportedLayer.Renderer = new ReferenceRendererStyle
+            {
+                RendererType = "raster",
+                UnsupportedReason = "栅格 renderer 的色带/拉伸参数暂未纳入本版高保真读取。"
+            };
+            List<ReplicationChecklistItem> unsupportedItems = ReferenceStyleChecklist.Build(
+                new ReferenceStyleSnapshot());
+            foreach (ReplicationChecklistItem item in unsupportedItems)
+                Assert(item.Category != "layer", "空快照不应伪造图层项");
+            Pass();
+        }
+
         private static void TestToolCatalogCache()
         {
             List<Dictionary<string, object>> first = ToolCatalog.CreateOpenAiTools();
             List<Dictionary<string, object>> second = ToolCatalog.CreateOpenAiTools();
-            Assert(first.Count == 25, "工具 schema 数量应为 25");
+            Assert(first.Count == 26, "工具 schema 数量应为 26");
+            bool hasStyleInspector = false;
+            foreach (Dictionary<string, object> tool in first)
+            {
+                if (Convert.ToString(tool["function"]) != null) { }
+                string json = JsonUtil.Serialize(tool);
+                if (json.Contains("inspect_mxd_style"))
+                    hasStyleInspector = true;
+            }
+            Assert(hasStyleInspector, "工具目录应包含 inspect_mxd_style");
             Assert(Object.ReferenceEquals(first, second), "工具 schema 应复用缓存实例");
             Pass();
         }

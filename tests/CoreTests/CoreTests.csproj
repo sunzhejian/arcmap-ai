@@ -75,6 +75,12 @@
     <Compile Include="..\..\src\ArcMapAI\ToolCallGuard.cs">
       <Link>Source\ToolCallGuard.cs</Link>
     </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ReferenceStyleModel.cs">
+      <Link>Source\ReferenceStyleModel.cs</Link>
+    </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ReferenceStyleChecklist.cs">
+      <Link>Source\ReferenceStyleChecklist.cs</Link>
+    </Compile>
     <Compile Include="..\..\src\ArcMapAI\ChatImageAttachment.cs">
       <Link>Source\ChatImageAttachment.cs</Link>
     </Compile>

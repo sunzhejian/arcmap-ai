@@ -129,14 +129,14 @@ namespace ArcMapAI
 
             builder.AppendLine();
             builder.AppendLine("严格按以下阶段执行，工具可连续多轮调用，直到完成或遇到真实阻塞：");
-            builder.AppendLine("1. 读取参考：图片用视觉能力；.mxd 用 inspect_mxd 只读检查（不自动切换当前文档）；文本/CSV/JSON/XML 用 read_text_file；空间数据先用 list_directory 核对路径，再在适用时调用 add_feature_layer；目录用 list_directory。不得把路径当作已读取的内容。");
+            builder.AppendLine("1. 读取参考：图片用视觉能力；.mxd 必须优先调用 inspect_mxd_style 提取高保真样式（renderer、符号颜色与尺寸、标注、透明度、图层顺序、页面与布局元素、结构化复刻清单），必要时用 inspect_mxd 补充数据框元数据（均不切换当前文档）；文本/CSV/JSON/XML 用 read_text_file；空间数据先用 list_directory 核对路径，再在适用时调用 add_feature_layer；目录用 list_directory。不得把路径当作已读取的内容。");
             builder.AppendLine("2. 读取基准：调用 get_map_info、list_layers、get_layer_fields、get_cartography_guidelines，确认当前文档、活动视图、坐标系、图层顺序、字段和可用工具。");
-            builder.AppendLine("3. 制定复刻清单：逐项列出可复刻的数据/图层、分级或唯一值配色、单色符号、栅格色带、标注、图层显隐、版面要素、视图范围和导出；无法从参考材料确认的内容标记为待确认，不要臆测。");
-            builder.AppendLine("4. 按清单执行：使用 add_feature_layer、set_layer_visibility、set_raster_symbology、set_vector_symbology、set_graduated_colors、set_unique_value_colors、set_layer_labels、compose_map_layout、缩放工具等。调用任何字段工具前必须先用 get_layer_fields 核对真实字段名；连续数据默认 viridis，分类数据默认 ColorBrewer Dark2，分级默认 3–7 级。");
-            builder.AppendLine("5. 标注与版面：set_layer_labels 使用真实字段并清空旧 WhereClause；compose_map_layout 只替换 ArcMapAI 同名元素；标题、图例、比例尺、指北针、来源需以参考材料为依据，缺失时如实说明或询问。");
-            builder.AppendLine("6. 核验：每批操作后用 get_map_info、list_layers、get_layer_fields 重新读取实际状态；工具失败要解释真实原因并调整参数，不得声称已完成。只改当前 MXD 显示，不改源数据。");
+            builder.AppendLine("3. 制定复刻清单：若有 inspect_mxd_style 返回的 checklist，必须以它为基准逐项核对，不得另编一份脱离参考的清单；无 checklist 时才自行逐项列出可复刻的数据/图层、分级或唯一值配色、单色符号、栅格色带、标注、图层显隐、版面要素、视图范围和导出。无法从参考材料确认的内容标记为待确认，不要臆测。");
+            builder.AppendLine("4. 按清单执行：符号颜色、字号、线宽、透明度尽量采用 inspect_mxd_style 提取到的原始数值；使用 add_feature_layer、set_layer_visibility、set_raster_symbology、set_vector_symbology、set_graduated_colors、set_unique_value_colors、set_layer_labels、compose_map_layout、缩放工具等。调用任何字段工具前必须先用 get_layer_fields 核对真实字段名；参考未提供配色时，连续数据默认 viridis，分类数据默认 ColorBrewer Dark2，分级默认 3–7 级。");
+            builder.AppendLine("5. 标注与版面：set_layer_labels 使用真实字段并清空旧 WhereClause；标注字段、字号、颜色优先采用参考提取值；compose_map_layout 只替换 ArcMapAI 同名元素；标题、图例、比例尺、指北针、来源需以参考材料为依据，缺失时如实说明或询问。");
+            builder.AppendLine("6. 核验：每批操作后用 get_map_info、list_layers、get_layer_fields 重新读取实际状态，与参考样式清单对照；工具失败要解释真实原因并调整参数，不得声称已完成。只改当前 MXD 显示，不改源数据。");
             builder.AppendLine("7. 导出：只有用户给出目标路径时才调用 export_map，明确 PNG/JPEG/PDF 与 DPI；禁止覆盖已有文件。");
-            builder.AppendLine("8. 最终汇报：用简体中文列出实际调用的工具、成功项、失败项、剩余人工步骤和仍无法确认的视觉细节。");
+            builder.AppendLine("8. 最终汇报：以复刻清单为单位逐项汇报 done / failed / unsupported，并说明证据（实际读取到的属性或工具返回）；status 为 unsupported 的项必须如实报告局限（如栅格色带、复杂 renderer），严禁把 unsupported 或 failed 写成完成。最后列出实际调用的工具、剩余人工步骤和仍无法确认的视觉细节。");
             builder.AppendLine();
             builder.AppendLine("安全边界：不得自动调用 open_mxd 切换当前文档，不得自动保存当前 MXD，不得自动复制或删除磁盘文件；移除图层、导出、打开其他 MXD、copy_file、delete_file 均需用户明确确认具体对象。不要伪造颜色数值、字段值、图层数量、坐标系统或导出结果。");
             return builder.ToString();
@@ -146,7 +146,7 @@ namespace ArcMapAI
         {
             switch (kind)
             {
-                case "mxd": return "参考 MXD，优先 inspect_mxd 只读检查";
+                case "mxd": return "参考 MXD，必须优先 inspect_mxd_style 高保真样式提取（含复刻清单），可配合 inspect_mxd";
                 case "image": return "参考图片，优先视觉识别；也可从本地路径读取";
                 case "text": return "参考文本/表格，优先 read_text_file";
                 case "spatial": return "候选空间数据，核对路径后再考虑 add_feature_layer";
