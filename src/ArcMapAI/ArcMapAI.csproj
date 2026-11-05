@@ -95,6 +95,8 @@
     <Compile Include="ReferenceStyleModel.cs" />
     <Compile Include="ReferenceStyleChecklist.cs" />
     <Compile Include="MxdStyleReader.cs" />
+    <Compile Include="ReferenceStyleApplyPlan.cs" />
+    <Compile Include="MapToolExecutor.ReferenceStyle.cs" />
     <Compile Include="CartographyMath.cs" />
     <Compile Include="ToolCatalog.cs" />
     <Compile Include="MapToolExecutor.cs" />

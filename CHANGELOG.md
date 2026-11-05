@@ -2,6 +2,34 @@
 
 本项目的所有重要变更记录在此。版本号遵循语义化版本，Git 标签使用 `v` 前缀。
 
+## [0.14.1] - 2026-11-05
+
+### Added
+
+- 新增 `apply_reference_layer_style` 工具：把 `inspect_mxd_style` 返回的单个图层样式对象原样写入当前文档对应图层，支持可见性、透明度、Simple / UniqueValues / ClassBreaks renderer 的逐类参考颜色与尺寸、描边、断点、标注（字段/字号/颜色/显示开关）；逐项返回 `applied / failed / unsupported` 及参考值与实际值。
+- 新增 `get_layer_style` 工具：用同一套只读提取逻辑读取当前文档内存中的真实图层样式，输出格式与参考图层对象一致，供"应用 → 回读"逐项核验。
+- 工具总数 26 → 28；插件、ToolCatalog、MCP、复刻协议同步接入。复刻协议阶段 4 要求优先用 `apply_reference_layer_style`，阶段 6 要求用 `get_layer_style` 与参考逐项比对，failed/unsupported 不得计为完成。
+- 新增可复用的实机闭环验收脚本 `mcp/replication_live_test.py`：先人为扰动当前文档样式，再按参考复刻，最后回读比对，证明属性发生了真实改变而非原本一致。
+
+### Fixed
+
+- 参考标注即使 `enabled=false` 也会按参考字段/字号/颜色重建标注类并清空 WhereClause，再同步显示开关，不再只关显示而留下旧参数。
+- 标注表达式保留参考原始拼写（如 `[Name]` 不被当前要素类的 `NAME` 覆盖），字段仍先经过 `FindField` 校验，避免大小写差异造成假不一致。
+- 栅格参考样式不再抛异常，改为逐项 `unsupported` 返回；renderer 因字段缺失或不可解析而标记 unsupported 时，其符号项也标记 unsupported 而非 failed。
+- 颜色不可解析、字号越界、多标注类、符号超过 64 个均如实标为 unsupported，不臆测数值。
+
+### Verification
+
+- C# 核心断言 357 项通过（新增 38 项：样式计划解析、颜色规范化、超限护栏、工具目录、协议断言）；MCP 28 工具发现、模拟桥 7 次调用、安装器 6 项测试通过。
+- 实机闭环：当前文档 `chp4_ex1.mxd`，参考 `chp4_ex1_result.mxd`。先扰动为填充 `#123456` / 透明度 77 / 字号 14，再应用参考 `vector` 图层样式，回读 9 项（renderer、填充色、描边色与宽度、可见性、透明度、标注字段/字号/颜色）全部与参考一致；5 项 applied、0 failed、0 unsupported。
+- 合成样式功能验证（明确非真实参考复刻）：unique-values 两色 `#2166AC`/`#B2182B`、class-breaks 断点 0.01/0.05 与 minimum_break 均写入并回读一致；缺失字段返回 unsupported 且 `renderer_applied=false`；栅格参考 3 项 unsupported 且不改动当前 renderer。
+- 参考 MXD 与基准 MXD 的 mtime 均未变化；当前文档路径未切换，源数据与参考文档未被修改；ArcMap 全程存活响应。
+- v0.14.1 已安装并运行，SHA256 `04faa0b9...`。
+
+## [Unreleased]
+
+- 下一阶段：栅格 renderer 色带/拉伸读取与写入、参考图 vs 结果图的视觉核验、30 分钟长稳测试。
+
 ## [0.14.0] - 2026-11-05
 
 ### Added

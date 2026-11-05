@@ -81,6 +81,9 @@
     <Compile Include="..\..\src\ArcMapAI\ReferenceStyleChecklist.cs">
       <Link>Source\ReferenceStyleChecklist.cs</Link>
     </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ReferenceStyleApplyPlan.cs">
+      <Link>Source\ReferenceStyleApplyPlan.cs</Link>
+    </Compile>
     <Compile Include="..\..\src\ArcMapAI\ChatImageAttachment.cs">
       <Link>Source\ChatImageAttachment.cs</Link>
     </Compile>

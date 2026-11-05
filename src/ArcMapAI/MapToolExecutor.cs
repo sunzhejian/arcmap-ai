@@ -19,7 +19,7 @@ using ESRI.ArcGIS.Output;
 
 namespace ArcMapAI
 {
-    internal sealed class MapToolExecutor
+    internal sealed partial class MapToolExecutor
     {
         private static readonly string[] CategoricalPalette =
         {
@@ -55,6 +55,7 @@ namespace ArcMapAI
                 case "read_text_file": return FileTools.ReadTextFile(args);
                 case "inspect_mxd": return FileTools.InspectMxd(args);
                 case "inspect_mxd_style": return MxdStyleReader.InspectMxdStyle(args);
+                case "apply_reference_layer_style": return ApplyReferenceLayerStyle(document, args);
                 case "open_mxd": return FileTools.OpenMxd(args);
                 case "copy_file": return FileTools.CopyFile(args);
                 case "delete_file": return FileTools.DeleteFile(args);
@@ -62,6 +63,7 @@ namespace ArcMapAI
                 case "get_map_info": return GetMapInfo(document);
                 case "list_layers": return ListLayers(document);
                 case "get_layer_fields": return GetLayerFields(document, Required(args, "layer"));
+                case "get_layer_style": return GetLayerStyle(document, Required(args, "layer"));
                 case "zoom_to_layer": return ZoomToLayer(document, Required(args, "layer"));
                 case "zoom_to_full_extent": return ZoomToFullExtent(document);
                 case "zoom_to_selection": return ZoomToSelection(document);

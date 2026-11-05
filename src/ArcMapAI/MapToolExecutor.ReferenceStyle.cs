@@ -1,0 +1,401 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using ESRI.ArcGIS.ArcMapUI;
+using ESRI.ArcGIS.Carto;
+using ESRI.ArcGIS.Display;
+using ESRI.ArcGIS.Geodatabase;
+using ESRI.ArcGIS.Geometry;
+
+namespace ArcMapAI
+{
+    // Applies one read-only reference layer style to the CURRENT document.
+    // The reference MXD is never opened for writing here; only the style
+    // object returned by inspect_mxd_style is consumed.
+    internal sealed partial class MapToolExecutor
+    {
+        private static object GetLayerStyle(IMxDocument document, string layerId)
+        {
+            ILayer layer = FindLayer(document.FocusMap, layerId).Layer;
+            Dictionary<string, object> style = MxdStyleReader.InspectCurrentLayerStyle(layer);
+            if (style == null)
+                throw new InvalidOperationException("无法读取图层样式: " + layerId);
+            style["layer"] = layer.Name;
+            style["note"] = "本结果是当前文档内存中的真实样式；unsupported 项表示本版无法解析，不得视为已复刻。";
+            return style;
+        }
+
+        private object ApplyReferenceLayerStyle(IMxDocument document, IDictionary<string, object> args)
+        {
+            ReferenceStyleApplyPlan plan = ReferenceStyleApplyPlan.Parse(args);
+            ILayer layer = FindLayer(document.FocusMap, plan.TargetLayer).Layer;
+            IFeatureLayer featureLayer = layer as IFeatureLayer;
+            IGeoFeatureLayer geoLayer = layer as IGeoFeatureLayer;
+            if (featureLayer == null || geoLayer == null || featureLayer.FeatureClass == null)
+            {
+                // A raster reference must be reported as an unsupported item,
+                // not rejected with an exception that hides the itemized plan.
+                foreach (ReferenceStyleApplyStep step in plan.Steps)
+                {
+                    if (step.Status != "pending")
+                        continue;
+                    step.Status = "unsupported";
+                    step.Reason = "当前图层不是可写入样式的矢量图层（如栅格）；本版保留原显示不变。";
+                }
+                return BuildApplyResult(plan, layer, false);
+            }
+
+            bool rendererApplied = false;
+            bool rendererBlockedAsUnsupported = false;
+            string rendererDetail = "";
+            int symbolIndex = 0;
+            foreach (ReferenceStyleApplyStep step in plan.Steps)
+            {
+                try
+                {
+                    switch (step.Category)
+                    {
+                        case "visibility":
+                            layer.Visible = plan.Visible;
+                            MarkApplied(step, "visible=" + layer.Visible, "");
+                            break;
+                        case "transparency":
+                            ILayerEffects effects = layer as ILayerEffects;
+                            if (effects == null || !effects.SupportsTransparency)
+                                throw new NotSupportedException("当前图层不支持透明度设置。");
+                            effects.Transparency = (short)plan.Transparency;
+                            MarkApplied(step, "transparency=" + effects.Transparency, "");
+                            break;
+                        case "renderer":
+                            if (step.Status != "pending")
+                                break;
+                            string unsupportedReason;
+                            rendererDetail = BuildReferenceRenderer(featureLayer, geoLayer, plan, out unsupportedReason);
+                            if (unsupportedReason != null)
+                            {
+                                step.Status = "unsupported";
+                                step.Reason = unsupportedReason;
+                                rendererBlockedAsUnsupported = true;
+                            }
+                            else
+                            {
+                                rendererApplied = true;
+                                MarkApplied(step, rendererDetail, "");
+                            }
+                            break;
+                        case "symbol":
+                            if (step.Status == "unsupported")
+                            {
+                                symbolIndex++;
+                                break;
+                            }
+                            if (!rendererApplied)
+                            {
+                                step.Status = rendererBlockedAsUnsupported ? "unsupported" : "failed";
+                                step.Reason = rendererBlockedAsUnsupported
+                                    ? "renderer 标记为 unsupported，本符号未写入。"
+                                    : "renderer 未成功应用，本符号未写入。";
+                            }
+                            else
+                            {
+                                ReferenceStyleSymbolPlan symbol = symbolIndex < plan.Symbols.Count
+                                    ? plan.Symbols[symbolIndex] : null;
+                                MarkApplied(step,
+                                    symbol == null ? "" : "color=" + symbol.Color,
+                                    "");
+                            }
+                            symbolIndex++;
+                            break;
+                        case "label":
+                            if (step.Status != "pending")
+                                break;
+                            MarkApplied(step, ApplyReferenceLabel(featureLayer, geoLayer, plan, step), "");
+                            break;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    step.Status = "failed";
+                    step.Reason = ex.Message;
+                    if (step.Category == "renderer")
+                        AppLog.Error("apply-reference-style-renderer", ex);
+                }
+            }
+
+            RefreshDocument(document);
+            return BuildApplyResult(plan, layer, rendererApplied);
+        }
+
+        private static object BuildApplyResult(ReferenceStyleApplyPlan plan, ILayer layer,
+            bool rendererApplied)
+        {
+            int applied = 0;
+            int failed = 0;
+            int unsupported = 0;
+            List<object> items = new List<object>();
+            foreach (ReferenceStyleApplyStep step in plan.Steps)
+            {
+                if (step.Status == "pending")
+                {
+                    step.Status = "unsupported";
+                    if (String.IsNullOrEmpty(step.Reason))
+                        step.Reason = "该项未被应用，不能视为已完成。";
+                }
+                if (step.Status == "applied") applied++;
+                else if (step.Status == "failed") failed++;
+                else unsupported++;
+                items.Add(step.ToDictionary());
+            }
+            return new Dictionary<string, object>
+            {
+                { "layer", layer.Name },
+                { "reference_layer", plan.ReferenceLayerName },
+                { "renderer_applied", rendererApplied },
+                { "applied", applied },
+                { "failed", failed },
+                { "unsupported", unsupported },
+                { "items", items },
+                { "source_data_modified", false },
+                { "reference_document_modified", false },
+                { "note", "failed/unsupported 项不得在复刻汇报中写成已完成；当前 MXD 显示已更改但未保存。" }
+            };
+        }
+
+        private static void MarkApplied(ReferenceStyleApplyStep step, string actualValue, string reason)
+        {
+            step.Status = "applied";
+            step.ActualValue = actualValue ?? "";
+            if (!String.IsNullOrEmpty(reason))
+                step.Reason = reason;
+        }
+
+        private static string BuildReferenceRenderer(IFeatureLayer featureLayer,
+            IGeoFeatureLayer geoLayer, ReferenceStyleApplyPlan plan, out string unsupportedReason)
+        {
+            unsupportedReason = null;
+            esriGeometryType shapeType = featureLayer.FeatureClass.ShapeType;
+            List<ReferenceStyleSymbolPlan> usable = new List<ReferenceStyleSymbolPlan>();
+            foreach (ReferenceStyleSymbolPlan symbol in plan.Symbols)
+            {
+                if (!String.IsNullOrEmpty(symbol.Color))
+                    usable.Add(symbol);
+            }
+
+            if (plan.RendererType == "simple")
+            {
+                if (usable.Count == 0)
+                {
+                    unsupportedReason = "参考简单符号没有可解析的颜色，当前 renderer 保持不变。";
+                    return "";
+                }
+                ISimpleRenderer renderer = new SimpleRendererClass();
+                string detail;
+                renderer.Symbol = CreateReferenceSymbol(shapeType, usable[0], out detail);
+                geoLayer.Renderer = (IFeatureRenderer)renderer;
+                return "simple；" + detail;
+            }
+
+            if (String.IsNullOrEmpty(plan.RendererField))
+            {
+                unsupportedReason = "参考 renderer 未提供分类/分级字段，不猜测字段。";
+                return "";
+            }
+            int fieldIndex = featureLayer.FeatureClass.Fields.FindField(plan.RendererField);
+            if (fieldIndex < 0)
+            {
+                unsupportedReason = "当前图层不存在参考字段 " + plan.RendererField +
+                    "；请用 get_layer_fields 核对后调整，未修改 renderer。";
+                return "";
+            }
+            string fieldName = featureLayer.FeatureClass.Fields.get_Field(fieldIndex).Name;
+
+            if (plan.RendererType == "unique-values")
+            {
+                if (usable.Count == 0)
+                {
+                    unsupportedReason = "参考唯一值 renderer 没有可解析的颜色，当前 renderer 保持不变。";
+                    return "";
+                }
+                IUniqueValueRenderer renderer = new UniqueValueRendererClass();
+                renderer.FieldCount = 1;
+                renderer.set_Field(0, fieldName);
+                int count = 0;
+                foreach (ReferenceStyleSymbolPlan symbol in usable)
+                {
+                    if (String.IsNullOrEmpty(symbol.Value))
+                        continue;
+                    string detail;
+                    ISymbol built = CreateReferenceSymbol(shapeType, symbol, out detail);
+                    renderer.AddValue(symbol.Value, "", built);
+                    renderer.set_Label(symbol.Value,
+                        String.IsNullOrEmpty(symbol.Label) ? symbol.Value : symbol.Label);
+                    count++;
+                }
+                if (count == 0)
+                {
+                    unsupportedReason = "参考唯一值没有可用的分类值，当前 renderer 保持不变。";
+                    return "";
+                }
+                string defaultDetail;
+                renderer.DefaultSymbol = CreateReferenceSymbol(shapeType,
+                    new ReferenceStyleSymbolPlan { Color = "#D9D9D9" }, out defaultDetail);
+                renderer.UseDefaultSymbol = true;
+                geoLayer.Renderer = (IFeatureRenderer)renderer;
+                return "unique-values；field=" + fieldName + "；categories=" + count;
+            }
+
+            if (plan.RendererType == "class-breaks")
+            {
+                List<ReferenceStyleSymbolPlan> breaks = new List<ReferenceStyleSymbolPlan>();
+                foreach (ReferenceStyleSymbolPlan symbol in usable)
+                {
+                    if (symbol.HasBreakValue)
+                        breaks.Add(symbol);
+                }
+                if (breaks.Count == 0)
+                {
+                    unsupportedReason = "参考分级 renderer 未提供断点数值，当前 renderer 保持不变。";
+                    return "";
+                }
+                IClassBreaksRenderer renderer = new ClassBreaksRendererClass();
+                renderer.Field = fieldName;
+                renderer.BreakCount = breaks.Count;
+                if (plan.HasMinimumBreak)
+                    renderer.MinimumBreak = plan.MinimumBreak;
+                for (int index = 0; index < breaks.Count; index++)
+                {
+                    string detail;
+                    renderer.set_Break(index, breaks[index].BreakValue);
+                    renderer.set_Symbol(index,
+                        CreateReferenceSymbol(shapeType, breaks[index], out detail));
+                    renderer.set_Label(index, String.IsNullOrEmpty(breaks[index].Label)
+                        ? breaks[index].BreakValue.ToString(CultureInfo.InvariantCulture)
+                        : breaks[index].Label);
+                }
+                geoLayer.Renderer = (IFeatureRenderer)renderer;
+                return "class-breaks；field=" + fieldName + "；classes=" + breaks.Count;
+            }
+
+            unsupportedReason = "未支持的 renderer 类型: " + plan.RendererType;
+            return "";
+        }
+
+        private static ISymbol CreateReferenceSymbol(esriGeometryType shapeType,
+            ReferenceStyleSymbolPlan plan, out string detail)
+        {
+            IColor primary = ParseColor(String.IsNullOrEmpty(plan.Color) ? "#4E79A7" : plan.Color);
+            double lineWidth = Clamp(plan.HasOutlineWidth ? plan.OutlineWidth : 0.4, 0.1, 20.0);
+            double size = Clamp(plan.HasSize ? plan.Size : 1.0, 0.1, 50.0);
+            string outlineColor = String.IsNullOrEmpty(plan.OutlineColor)
+                ? (plan.Color ?? "") : plan.OutlineColor;
+            IColor outline = ParseColor(String.IsNullOrEmpty(outlineColor) ? "#6E6E6E" : outlineColor);
+            detail = "symbol_color=" + (plan.Color ?? "") + "；size=" +
+                size.ToString(CultureInfo.InvariantCulture);
+
+            if (shapeType == esriGeometryType.esriGeometryPoint ||
+                shapeType == esriGeometryType.esriGeometryMultipoint)
+            {
+                ISimpleMarkerSymbol marker = new SimpleMarkerSymbolClass();
+                marker.Style = esriSimpleMarkerStyle.esriSMSCircle;
+                marker.Color = primary;
+                marker.Size = Clamp(size, 2.0, 50.0);
+                return (ISymbol)marker;
+            }
+            if (shapeType == esriGeometryType.esriGeometryPolyline)
+            {
+                ISimpleLineSymbol line = new SimpleLineSymbolClass();
+                line.Style = esriSimpleLineStyle.esriSLSSolid;
+                line.Color = primary;
+                line.Width = size;
+                return (ISymbol)line;
+            }
+            if (shapeType == esriGeometryType.esriGeometryPolygon)
+            {
+                ISimpleFillSymbol fill = new SimpleFillSymbolClass();
+                fill.Style = esriSimpleFillStyle.esriSFSSolid;
+                fill.Color = primary;
+                ISimpleLineSymbol border = new SimpleLineSymbolClass();
+                border.Style = esriSimpleLineStyle.esriSLSSolid;
+                border.Color = outline;
+                border.Width = lineWidth;
+                fill.Outline = border;
+                return (ISymbol)fill;
+            }
+            throw new NotSupportedException("暂不支持该几何类型的参考符号: " + shapeType);
+        }
+
+        private static double Clamp(double value, double minimum, double maximum)
+        {
+            if (value < minimum) return minimum;
+            if (value > maximum) return maximum;
+            return value;
+        }
+
+        private static string ApplyReferenceLabel(IFeatureLayer featureLayer,
+            IGeoFeatureLayer geoLayer, ReferenceStyleApplyPlan plan, ReferenceStyleApplyStep step)
+        {
+            if (plan.Labels.Count == 0)
+                return "no-label";
+            ReferenceStyleLabelPlan label = plan.Labels[0];
+            // A disabled reference label class still carries expression/size/color.
+            // Rebuild it when the reference data is usable, then match the
+            // enabled flag; otherwise only the display flag can be trusted.
+            if (String.IsNullOrEmpty(label.Field))
+            {
+                geoLayer.DisplayAnnotation = label.Enabled;
+                step.Status = "unsupported";
+                step.Reason = "参考标注无法解析出字段名，未重建标注类，仅同步显示开关。";
+                return "labels_visible=" + label.Enabled;
+            }
+            // Validate the reference field against the real feature class, but
+            // keep the reference spelling in the expression. ArcMap field
+            // lookup is case-insensitive, and preserving "[Name]" vs "[NAME]"
+            // matters for an exact style comparison.
+            string fieldName = label.Field.Trim();
+            int fieldIndex = featureLayer.FeatureClass.Fields.FindField(fieldName);
+            if (fieldIndex < 0)
+            {
+                geoLayer.DisplayAnnotation = label.Enabled;
+                step.Status = "unsupported";
+                step.Reason = "当前图层不存在参考字段 " + label.Field + "，未重建标注类，仅同步显示开关。";
+                return "labels_visible=" + label.Enabled;
+            }
+            if (fieldName.IndexOf('[') >= 0 || fieldName.IndexOf(']') >= 0)
+            {
+                step.Status = "unsupported";
+                step.Reason = "字段名包含方括号，无法安全生成标注表达式。";
+                return "";
+            }
+            if (label.FontSize < 4 || label.FontSize > 72)
+            {
+                step.Status = "unsupported";
+                step.Reason = "参考字号 " + label.FontSize.ToString(CultureInfo.InvariantCulture) +
+                    " 超出插件支持范围 4-72，未修改标注。";
+                return "";
+            }
+            string color = label.Color;
+            bool colorFallback = String.IsNullOrEmpty(color);
+            if (colorFallback)
+                color = "#333333";
+
+            IAnnotateLayerPropertiesCollection annotations = geoLayer.AnnotationProperties;
+            annotations.Clear();
+            ILabelEngineLayerProperties engine = new LabelEngineLayerPropertiesClass();
+            engine.Expression = "[" + fieldName + "]";
+            ITextSymbol textSymbol = new TextSymbolClass();
+            textSymbol.Size = label.FontSize;
+            textSymbol.Color = ParseColor(color);
+            engine.Symbol = textSymbol;
+            IAnnotateLayerProperties properties = (IAnnotateLayerProperties)engine;
+            // Never inherit a stale SQL label-class filter.
+            properties.WhereClause = "";
+            annotations.Add(properties);
+            geoLayer.DisplayAnnotation = label.Enabled;
+            if (colorFallback)
+                step.Reason = "参考标注颜色为空，已使用插件默认色 #333333；该颜色非高保真。";
+            return "field=" + fieldName + "；font_size=" +
+                label.FontSize.ToString(CultureInfo.InvariantCulture) + "；color=" + color +
+                "；where_clause=；labels_visible=" + label.Enabled;
+        }
+    }
+}

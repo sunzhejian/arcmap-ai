@@ -124,6 +124,34 @@ def inspect_mxd_style(path: str) -> dict[str, Any]:
 
 
 @mcp.tool()
+def get_layer_style(layer: str) -> dict[str, Any]:
+    """只读读取当前文档指定图层的真实显示样式（renderer、符号颜色与尺寸、标注、透明度、可见性）。
+
+    输出格式与 inspect_mxd_style 的图层对象一致；应用参考样式后用它逐项回读核验。
+    """
+    return _execute("get_layer_style", {"layer": layer})
+
+
+@mcp.tool()
+def apply_reference_layer_style(
+    layer_style: dict[str, Any],
+    layer: str = "",
+    apply_labels: bool = True,
+) -> dict[str, Any]:
+    """把 inspect_mxd_style 返回的单个图层样式对象应用到当前文档对应图层。
+
+    应用可见性、透明度、simple/unique-values/class-breaks renderer 的逐类参考颜色与尺寸、
+    标注；逐项返回 applied/failed/unsupported。只改当前 MXD 显示，不修改源数据与参考文件。
+    """
+    if not isinstance(layer_style, dict) or not layer_style:
+        raise ValueError("layer_style 必须是 inspect_mxd_style 返回的单个图层样式对象")
+    payload: dict[str, Any] = {"layer_style": layer_style, "apply_labels": apply_labels}
+    if layer:
+        payload["layer"] = layer
+    return _execute("apply_reference_layer_style", payload)
+
+
+@mcp.tool()
 def open_mxd(path: str) -> dict[str, Any]:
     """在当前 ArcMap 中打开指定 MXD；不自动保存当前文档，仅用户明确要求时调用。"""
     return _execute("open_mxd", {"path": path})

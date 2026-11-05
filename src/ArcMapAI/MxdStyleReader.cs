@@ -56,6 +56,24 @@ namespace ArcMapAI
             }
         }
 
+        // Reuse the exact same read-only extraction for a layer in the current
+        // document, so apply -> read-back comparisons use one definition of
+        // renderer / symbol / label / transparency values.
+        public static Dictionary<string, object> InspectCurrentLayerStyle(ILayer layer)
+        {
+            if (layer == null)
+                return null;
+            ReferenceStyleSnapshot snapshot = new ReferenceStyleSnapshot();
+            ReferenceDataFrameStyle frame = new ReferenceDataFrameStyle();
+            AddLayer(layer, "0", frame, snapshot);
+            if (frame.Layers.Count == 0)
+                return null;
+            Dictionary<string, object> result = frame.Layers[0].ToDictionary();
+            result["unsupported_renderer_count"] = snapshot.UnsupportedRendererCount;
+            result["read_only"] = true;
+            return result;
+        }
+
         private static ReferenceStyleSnapshot ReadSnapshot(string path, IMapDocument mapDocument)
         {
             FileInfo info = new FileInfo(path);

@@ -20,6 +20,7 @@ async def main() -> None:
             expected = {
                 "list_directory", "read_text_file", "inspect_mxd", "inspect_mxd_style", "open_mxd",
                 "copy_file", "delete_file",
+                "apply_reference_layer_style", "get_layer_style",
                 "get_cartography_guidelines", "get_map_info", "list_layers", "get_layer_fields", "zoom_to_layer",
                 "zoom_to_full_extent", "zoom_to_selection", "set_layer_visibility",
                 "set_raster_symbology", "set_vector_symbology", "set_layer_labels",
@@ -31,8 +32,8 @@ async def main() -> None:
             missing = sorted(expected - set(names))
             if missing:
                 raise AssertionError(f"缺少 MCP 工具: {missing}")
-            if len(names) != 26:
-                raise AssertionError(f"MCP 工具数量应为 26，实际 {len(names)}")
+            if len(names) != 28:
+                raise AssertionError(f"MCP 工具数量应为 28，实际 {len(names)}")
             print(json.dumps({"protocol": "ok", "tool_count": len(names), "tools": names}, ensure_ascii=False))
 
 

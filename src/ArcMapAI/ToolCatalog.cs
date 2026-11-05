@@ -7,7 +7,7 @@ namespace ArcMapAI
         private static readonly List<Dictionary<string, object>> CachedTools = BuildOpenAiTools();
 
         // The schema is immutable after startup. Reusing it avoids rebuilding
-        // 26 nested dictionaries on every Agent tool round.
+        // 28 nested dictionaries on every Agent tool round.
         public static List<Dictionary<string, object>> CreateOpenAiTools()
         {
             return CachedTools;
@@ -36,6 +36,16 @@ namespace ArcMapAI
             {
                 { "path", Parameter("string", "参考 MXD 文件绝对路径") }
             }, new[] { "path" })));
+            tools.Add(Tool("get_layer_style", "只读读取当前文档中指定图层的真实显示样式（renderer、符号颜色与尺寸、标注、透明度、可见性），输出格式与 inspect_mxd_style 的图层对象一致；用于应用参考样式后逐项回读核验。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "layer", Parameter("string", "图层名称或 list_layers 返回的 path") }
+            }, new[] { "layer" })));
+            tools.Add(Tool("apply_reference_layer_style", "把 inspect_mxd_style 返回的单个图层样式对象应用到当前文档对应图层：可见性、透明度、simple/unique-values/class-breaks renderer 的逐类参考颜色与尺寸、标注；逐项返回 applied/failed/unsupported，不修改源数据和参考 MXD。高保真复刻执行阶段优先使用。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "layer_style", ObjectParameter("inspect_mxd_style 返回的 data_frames[].layers[] 中某一个图层对象，原样传入，不要改写数值") },
+                { "layer", Parameter("string", "可选：当前文档目标图层名称或 list_layers 的 path；省略时用参考样式中的图层名") },
+                { "apply_labels", Parameter("boolean", "是否同步应用参考标注，默认 true") }
+            }, new[] { "layer_style" })));
             tools.Add(Tool("open_mxd", "在当前 ArcMap 中打开指定 MXD。不会自动保存当前文档；有未保存修改时由 ArcMap 弹出确认。仅用户明确要求打开/切换文档时调用。", ObjectSchema(new Dictionary<string, object>
             {
                 { "path", Parameter("string", "MXD 文件绝对路径") }
@@ -151,6 +161,16 @@ namespace ArcMapAI
         private static Dictionary<string, object> Parameter(string type, string description)
         {
             return new Dictionary<string, object> { { "type", type }, { "description", description } };
+        }
+
+        private static Dictionary<string, object> ObjectParameter(string description)
+        {
+            return new Dictionary<string, object>
+            {
+                { "type", "object" },
+                { "description", description },
+                { "additionalProperties", true }
+            };
         }
 
         private static Dictionary<string, object> EnumParameter(string description, params string[] values)

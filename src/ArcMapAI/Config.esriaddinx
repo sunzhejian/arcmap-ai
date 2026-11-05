@@ -3,7 +3,7 @@
   <Name>ArcMap AI</Name>
   <AddInID>{8E71146D-22AF-4A2E-98D8-8916F5D35F9A}</AddInID>
   <Description>ArcMap 内嵌 AI 助手与本地 MCP 执行桥。</Description>
-  <Version>0.14.0</Version>
+  <Version>0.14.1</Version>
   <Author>Sun Zhejian</Author>
   <Company>ArcMap AI</Company>
   <Date>2026-11-05</Date>

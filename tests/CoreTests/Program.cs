@@ -24,6 +24,7 @@ namespace CoreTests
                 TestToolCallGuard();
                 TestReferenceStyleModel();
                 TestReferenceStyleChecklist();
+                TestReferenceStyleApplyPlan();
                 TestToolCatalogCache();
                 TestCommandSuggestionLayout();
                 TestConversationMemory();
@@ -112,6 +113,8 @@ namespace CoreTests
                 string prompt = ReplicationWorkflow.BuildPrompt("照这张图复刻", image, files);
                 Assert(prompt.Contains("【全方位复刻任务"), "复刻任务标题缺失");
                 Assert(prompt.Contains("inspect_mxd_style"), "复刻协议必须优先高保真样式提取");
+                Assert(prompt.Contains("apply_reference_layer_style"),
+                    "复刻协议必须包含参考样式应用工具");
                 Assert(prompt.Contains("inspect_mxd") && prompt.Contains("read_text_file") &&
                     prompt.Contains("add_feature_layer"), "复刻协议缺少参考读取工具");
                 Assert(prompt.Contains("done / failed / unsupported"),
@@ -425,20 +428,183 @@ namespace CoreTests
             Pass();
         }
 
+        private static Dictionary<string, object> StyleLayer(string rendererType, string field,
+            List<object> symbols, List<object> labels)
+        {
+            Dictionary<string, object> renderer = new Dictionary<string, object>
+            {
+                { "renderer_type", rendererType },
+                { "field", field },
+                { "symbols", symbols }
+            };
+            return new Dictionary<string, object>
+            {
+                { "name", "道路" },
+                { "type", "feature" },
+                { "visible", true },
+                { "transparency", 35 },
+                { "renderer", renderer },
+                { "labels", labels }
+            };
+        }
+
+        private static void TestReferenceStyleApplyPlan()
+        {
+            ExpectFailure(delegate
+            {
+                ReferenceStyleApplyPlan.Parse(new Dictionary<string, object>());
+            }, "缺少 layer_style 必须拒绝");
+
+            Dictionary<string, object> label = new Dictionary<string, object>
+            {
+                { "enabled", true },
+                { "class_name", "Default" },
+                { "expression", "[NAME]" },
+                { "field", "NAME" },
+                { "font_size", 8 },
+                { "color", "#333333" }
+            };
+            List<object> symbols = new List<object>
+            {
+                new Dictionary<string, object>
+                {
+                    { "symbol_type", "fill" },
+                    { "color", "#ebf7d0" },
+                    { "outline_color", "#6E6E6E" },
+                    { "outline_width", 0.4 },
+                    { "value", "" },
+                    { "label", "" }
+                }
+            };
+            Dictionary<string, object> style = StyleLayer("simple", "", symbols,
+                new List<object> { label });
+            Dictionary<string, object> args = new Dictionary<string, object>
+            {
+                { "layer_style", style }
+            };
+            ReferenceStyleApplyPlan plan = ReferenceStyleApplyPlan.Parse(args);
+            Assert(plan.TargetLayer == "道路" && plan.ReferenceLayerName == "道路",
+                "目标图层应回退到参考图层名");
+            Assert(plan.HasVisibility && plan.Visible, "可见性计划解析错误");
+            Assert(plan.HasTransparency && plan.Transparency == 35, "透明度计划解析错误");
+            Assert(plan.RendererType == "simple" && plan.Symbols.Count == 1,
+                "简单 renderer 计划解析错误");
+            Assert(plan.Symbols[0].Color == "#EBF7D0", "颜色必须规范化为 #RRGGBB");
+            Assert(plan.Symbols[0].HasOutlineWidth && plan.Symbols[0].OutlineWidth == 0.4,
+                "描边宽度解析错误");
+            Assert(plan.Labels.Count == 1 && plan.Labels[0].Field == "NAME",
+                "标注字段解析错误");
+            HashSet<string> categories = new HashSet<string>(StringComparer.Ordinal);
+            foreach (ReferenceStyleApplyStep step in plan.Steps)
+            {
+                categories.Add(step.Category);
+                Assert(step.Status == "pending" || step.Status == "unsupported",
+                    "计划初始状态只能为 pending/unsupported");
+                Dictionary<string, object> row = step.ToDictionary();
+                Assert(row.ContainsKey("actual_value") && row.ContainsKey("reason"),
+                    "步骤行必须包含实际值与原因");
+            }
+            foreach (string required in new[] { "visibility", "transparency", "renderer", "symbol", "label" })
+                Assert(categories.Contains(required), "缺少计划类别: " + required);
+
+            Dictionary<string, object> overrideArgs = new Dictionary<string, object>
+            {
+                { "layer_style", style },
+                { "layer", "0" },
+                { "apply_labels", false }
+            };
+            ReferenceStyleApplyPlan overridden = ReferenceStyleApplyPlan.Parse(overrideArgs);
+            Assert(overridden.TargetLayer == "0", "layer 参数应覆盖目标图层");
+            ReferenceStyleApplyStep labelStep = Array.Find(overridden.Steps.ToArray(),
+                delegate(ReferenceStyleApplyStep s) { return s.Category == "label"; });
+            Assert(labelStep != null && labelStep.Status == "unsupported",
+                "apply_labels=false 时标注应标记 unsupported");
+
+            Dictionary<string, object> rasterStyle = StyleLayer("raster", "",
+                new List<object>(), new List<object>());
+            rasterStyle["renderer"] = new Dictionary<string, object>
+            {
+                { "renderer_type", "raster" },
+                { "unsupported_reason", "栅格色带暂未纳入" }
+            };
+            ReferenceStyleApplyPlan raster = ReferenceStyleApplyPlan.Parse(
+                new Dictionary<string, object> { { "layer_style", rasterStyle } });
+            ReferenceStyleApplyStep rasterRenderer = Array.Find(raster.Steps.ToArray(),
+                delegate(ReferenceStyleApplyStep s) { return s.Category == "renderer"; });
+            Assert(rasterRenderer != null && rasterRenderer.Status == "unsupported",
+                "栅格 renderer 必须标记 unsupported");
+            Assert(rasterRenderer.Reason.Contains("栅格色带"), "unsupported 必须保留真实原因");
+            bool hasSymbolStep = false;
+            foreach (ReferenceStyleApplyStep step in raster.Steps)
+                if (step.Category == "symbol") hasSymbolStep = true;
+            Assert(!hasSymbolStep, "unsupported renderer 不应生成符号步骤");
+
+            List<object> manySymbols = new List<object>();
+            for (int index = 0; index < 70; index++)
+                manySymbols.Add(new Dictionary<string, object>
+                {
+                    { "color", "#2166AC" },
+                    { "value", "v" + index }
+                });
+            Dictionary<string, object> uniqueStyle = StyleLayer("unique-values", "CLASS",
+                manySymbols, new List<object>());
+            ReferenceStyleApplyPlan unique = ReferenceStyleApplyPlan.Parse(
+                new Dictionary<string, object> { { "layer_style", uniqueStyle } });
+            Assert(unique.Symbols.Count == ReferenceStyleApplyPlan.MaximumSymbols,
+                "符号数量必须限制在 64 个");
+            Assert(unique.RendererField == "CLASS", "唯一值字段解析错误");
+            bool hasLimitation = false;
+            foreach (ReferenceStyleApplyStep step in unique.Steps)
+                if (step.Category == "limitation") hasLimitation = true;
+            Assert(hasLimitation, "符号超限时必须记录 limitation");
+
+            Dictionary<string, object> badColor = new Dictionary<string, object>
+            {
+                { "color", "not-a-color" },
+                { "value", "主干路" }
+            };
+            Dictionary<string, object> badStyle = StyleLayer("unique-values", "CLASS",
+                new List<object> { badColor }, new List<object>());
+            ReferenceStyleApplyPlan badPlan = ReferenceStyleApplyPlan.Parse(
+                new Dictionary<string, object> { { "layer_style", badStyle } });
+            ReferenceStyleApplyStep badStep = Array.Find(badPlan.Steps.ToArray(),
+                delegate(ReferenceStyleApplyStep s) { return s.Category == "symbol"; });
+            Assert(badStep != null && badStep.Status == "unsupported",
+                "无法解析的颜色不得臆测，必须标 unsupported");
+
+            string styleJson = JsonUtil.Serialize(style);
+            ReferenceStyleApplyPlan fromJson = ReferenceStyleApplyPlan.Parse(
+                new Dictionary<string, object> { { "layer_style", styleJson } });
+            Assert(fromJson.Symbols.Count == 1 && fromJson.RendererType == "simple",
+                "layer_style 应兼容 JSON 字符串输入");
+            Assert(ReferenceStyleApplyPlan.NormalizeColor("#abc") == "#AABBCC",
+                "短颜色应规范化");
+            Assert(ReferenceStyleApplyPlan.NormalizeColor("red") == "",
+                "非法颜色应拒绝");
+            Pass();
+        }
+
         private static void TestToolCatalogCache()
         {
             List<Dictionary<string, object>> first = ToolCatalog.CreateOpenAiTools();
             List<Dictionary<string, object>> second = ToolCatalog.CreateOpenAiTools();
-            Assert(first.Count == 26, "工具 schema 数量应为 26");
+            Assert(first.Count == 28, "工具 schema 数量应为 28");
             bool hasStyleInspector = false;
+            bool hasStyleApplier = false;
+            bool hasStyleReader = false;
             foreach (Dictionary<string, object> tool in first)
             {
-                if (Convert.ToString(tool["function"]) != null) { }
                 string json = JsonUtil.Serialize(tool);
                 if (json.Contains("inspect_mxd_style"))
                     hasStyleInspector = true;
+                if (json.Contains("apply_reference_layer_style"))
+                    hasStyleApplier = true;
+                if (json.Contains("get_layer_style"))
+                    hasStyleReader = true;
             }
             Assert(hasStyleInspector, "工具目录应包含 inspect_mxd_style");
+            Assert(hasStyleApplier, "工具目录应包含 apply_reference_layer_style");
+            Assert(hasStyleReader, "工具目录应包含 get_layer_style");
             Assert(Object.ReferenceEquals(first, second), "工具 schema 应复用缓存实例");
             Pass();
         }
