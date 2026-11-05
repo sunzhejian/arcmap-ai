@@ -4,7 +4,16 @@ namespace ArcMapAI
 {
     internal static class ToolCatalog
     {
+        private static readonly List<Dictionary<string, object>> CachedTools = BuildOpenAiTools();
+
+        // The schema is immutable after startup. Reusing it avoids rebuilding
+        // 25 nested dictionaries on every Agent tool round.
         public static List<Dictionary<string, object>> CreateOpenAiTools()
+        {
+            return CachedTools;
+        }
+
+        private static List<Dictionary<string, object>> BuildOpenAiTools()
         {
             List<Dictionary<string, object>> tools = new List<Dictionary<string, object>>();
             tools.Add(Tool("get_cartography_guidelines", "读取内置通用制图准则：设计原则、配色选择、分级、地图要素、标注、栅格显示和导出检查清单。制作或评审地图前使用。", ObjectSchema(new Dictionary<string, object>(), new string[0])));

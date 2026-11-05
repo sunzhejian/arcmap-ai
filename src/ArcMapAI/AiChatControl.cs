@@ -519,7 +519,7 @@ namespace ArcMapAI
             if (_commandList.Items.Count > 0)
                 _commandList.SelectedIndex = 0;
 
-            int inputTop = PointToClient(_input.PointToScreen(Point.Empty)).Y;
+            int inputTop = InputTopInClient();
             int availableHeight = Math.Max(_commandList.ItemHeight + 2, inputTop - 4 - CommandResizeHandleHeight);
             int maximumRows = Math.Max(1, availableHeight / _commandList.ItemHeight);
             int rows = Math.Min(Math.Min(_commandUsage.PopupRows, _commandList.Items.Count), maximumRows);
@@ -532,14 +532,21 @@ namespace ArcMapAI
                 _commandList.BringToFront();
         }
 
+        private int InputTopInClient()
+        {
+            // Control-relative coordinates avoid PointToScreen/PointToClient on
+            // every keystroke while the inline command list is open.
+            int top = 0;
+            for (Control control = _input; control != null && control != this; control = control.Parent)
+                top += control.Top;
+            return top;
+        }
+
         private void PositionCommandSuggestions()
         {
             if (_commandList == null || !_commandSuggestionsRequested)
                 return;
-            int inputTop = _input.Top + _input.Parent.Top;
-            for (Control parent = _input.Parent.Parent; parent != null && parent != this; parent = parent.Parent)
-                inputTop += parent.Top;
-            Rectangle bounds = CommandSuggestionLayout.Calculate(ClientSize, inputTop,
+            Rectangle bounds = CommandSuggestionLayout.Calculate(ClientSize, InputTopInClient(),
                 _commandList.ItemHeight, _commandList.Items.Count,
                 _commandUsage.PopupRows * _commandList.ItemHeight + 2,
                 CommandResizeHandleHeight);
@@ -1123,7 +1130,8 @@ namespace ArcMapAI
             {
                 string answer = await _agent.RunAsync(prompt, image, progress, _cancellation.Token);
                 AppendMessage("ArcMap AI", answer, Color.FromArgb(35, 46, 62));
-                bool saved = _memory.AppendExchange(display.ToString(), answer);
+                bool saved = await Task.Run(() =>
+                    _memory.AppendExchange(display.ToString(), answer));
                 if (saved)
                     _status.Text = (replication ? "复刻流程已执行 · " : "完成 · ") + "会话已保存";
                 else

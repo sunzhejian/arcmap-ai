@@ -19,6 +19,8 @@ namespace CoreTests
                 TestQuickCommands();
                 TestCommandSorting();
                 TestReplicationWorkflow();
+                TestLlmContext();
+                TestToolCatalogCache();
                 TestCommandSuggestionLayout();
                 TestConversationMemory();
                 TestColorParsing();
@@ -123,6 +125,69 @@ namespace CoreTests
                 "已有工具执行结果后不应重复催促");
             Assert(!ReplicationWorkflow.ShouldRequestExecution("计划如下…", 0, 1),
                 "只允许一次执行催促");
+            Pass();
+        }
+
+        private static void TestLlmContext()
+        {
+            List<Dictionary<string, object>> messages = new List<Dictionary<string, object>>();
+            Dictionary<string, object> system = new Dictionary<string, object>
+            {
+                { "role", "system" }, { "content", "system" }
+            };
+            messages.Add(system);
+            messages.Add(new Dictionary<string, object> { { "role", "user" }, { "content", "问题1" } });
+            messages.Add(new Dictionary<string, object>
+            {
+                { "role", "assistant" }, { "content", null }, { "tool_calls", new List<object>() }
+            });
+            messages.Add(new Dictionary<string, object>
+            {
+                { "role", "tool" }, { "tool_call_id", "c1" }, { "content", "结果" }
+            });
+            messages.Add(new Dictionary<string, object> { { "role", "assistant" }, { "content", "回答1" } });
+            messages.Add(new Dictionary<string, object> { { "role", "user" }, { "content", "问题2" } });
+            messages.Add(new Dictionary<string, object> { { "role", "assistant" }, { "content", "回答2" } });
+            int removed = LlmContext.Compact(messages);
+            Assert(removed == 2, "应移除 assistant tool_calls 与 tool 两条已完成工具消息");
+            Assert(messages.Count == 5 && Object.ReferenceEquals(messages[0], system),
+                "压缩后必须保留 system 与全部可见问答");
+            foreach (Dictionary<string, object> message in messages)
+            {
+                Assert(!message.ContainsKey("tool_calls"), "压缩后不应残留 tool_calls");
+                Assert(Convert.ToString(message["role"]) != "tool", "压缩后不应残留 tool 消息");
+            }
+            Assert(Convert.ToString(messages[messages.Count - 1]["content"]) == "回答2",
+                "压缩后必须保留最近回答");
+
+            List<Dictionary<string, object>> longHistory = new List<Dictionary<string, object>>();
+            longHistory.Add(new Dictionary<string, object> { { "role", "system" }, { "content", "s" } });
+            for (int index = 0; index < 50; index++)
+                longHistory.Add(new Dictionary<string, object>
+                {
+                    { "role", index % 2 == 0 ? "user" : "assistant" },
+                    { "content", new string('x', 1000) + index }
+                });
+            LlmContext.Compact(longHistory);
+            Assert(longHistory.Count <= LlmContext.MaximumVisibleMessages + 1,
+                "模型上下文消息数应受限");
+            Assert(Convert.ToString(longHistory[longHistory.Count - 1]["content"]).Contains("49"),
+                "裁剪必须保留最新消息");
+
+            string shortResult = "short";
+            Assert(LlmContext.LimitToolResult(shortResult) == shortResult, "短工具结果不应改写");
+            string longResult = LlmContext.LimitToolResult(new string('y', 13000));
+            Assert(longResult.Length < 13000 && longResult.Contains("已截断"),
+                "超长工具结果必须截断并标记");
+            Pass();
+        }
+
+        private static void TestToolCatalogCache()
+        {
+            List<Dictionary<string, object>> first = ToolCatalog.CreateOpenAiTools();
+            List<Dictionary<string, object>> second = ToolCatalog.CreateOpenAiTools();
+            Assert(first.Count == 25, "工具 schema 数量应为 25");
+            Assert(Object.ReferenceEquals(first, second), "工具 schema 应复用缓存实例");
             Pass();
         }
 

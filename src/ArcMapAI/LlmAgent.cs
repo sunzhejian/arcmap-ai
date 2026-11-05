@@ -66,6 +66,9 @@ namespace ArcMapAI
             if (String.IsNullOrWhiteSpace(profile.Model))
                 throw new InvalidOperationException("模型名称不能为空，请打开设置检查。");
 
+            int compacted = LlmContext.Compact(_messages);
+            if (compacted > 0)
+                AppLog.Info("context", "completed tool messages compacted: " + compacted);
             _messages.Add(CreateUserMessage(userText, image));
             // No artificial tool-round limit. The user can stop at any time; the
             // HttpClient timeout still applies to each individual API request.
@@ -127,6 +130,8 @@ namespace ArcMapAI
                     return finalContent;
                 }
 
+                using (new MapToolExecutor.BatchScope())
+                {
                 foreach (object callObject in toolCalls)
                 {
                     Dictionary<string, object> call = JsonUtil.AsObject(callObject);
@@ -160,8 +165,9 @@ namespace ArcMapAI
                     {
                         { "role", "tool" },
                         { "tool_call_id", callId },
-                        { "content", JsonUtil.Serialize(toolPayload) }
+                        { "content", LlmContext.LimitToolResult(JsonUtil.Serialize(toolPayload)) }
                     });
+                }
                 }
                 completedToolRounds++;
                 round++;

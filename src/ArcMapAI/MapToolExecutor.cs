@@ -26,6 +26,25 @@ namespace ArcMapAI
             "#66A61E", "#E6AB02", "#A6761D", "#666666"
         };
 
+        // Agent tool rounds can invoke several map-changing tools back to back.
+        // Redrawing after every call is the largest source of visible stutter.
+        private static bool _batchMode;
+        private static bool _batchRefreshPending;
+        private static IMxDocument _batchDocument;
+
+        public sealed class BatchScope : IDisposable
+        {
+            public BatchScope()
+            {
+                BeginBatch();
+            }
+
+            public void Dispose()
+            {
+                EndBatch();
+            }
+        }
+
         public object Execute(string tool, IDictionary<string, object> args)
         {
             IMxDocument document = FileTools.RunsWithoutDocument(tool) ? null : RequireDocument();
@@ -66,6 +85,55 @@ namespace ArcMapAI
             if (document == null || document.FocusMap == null || document.ActiveView == null)
                 throw new InvalidOperationException("ArcMap 当前没有可用地图文档。");
             return document;
+        }
+
+        public static void BeginBatch()
+        {
+            _batchMode = true;
+            _batchRefreshPending = false;
+            _batchDocument = null;
+        }
+
+        public static void EndBatch()
+        {
+            bool pending = _batchRefreshPending;
+            IMxDocument document = _batchDocument;
+            _batchMode = false;
+            _batchRefreshPending = false;
+            _batchDocument = null;
+            if (!pending || document == null)
+                return;
+            try
+            {
+                if (document.ActiveView != null)
+                    document.ActiveView.Refresh();
+                document.UpdateContents();
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("batch-refresh", ex);
+            }
+        }
+
+        private static void RefreshDocument(IMxDocument document)
+        {
+            RefreshDocument(document, true);
+        }
+
+        private static void RefreshDocument(IMxDocument document, bool updateContents)
+        {
+            if (document == null)
+                return;
+            if (_batchMode)
+            {
+                _batchDocument = document;
+                _batchRefreshPending = true;
+                return;
+            }
+            if (document.ActiveView != null)
+                document.ActiveView.Refresh();
+            if (updateContents)
+                document.UpdateContents();
         }
 
         private static string Required(IDictionary<string, object> args, string key)
@@ -148,7 +216,7 @@ namespace ArcMapAI
             IEnvelope extent = CloneEnvelope(source);
             PadExtent(extent, document.ActiveView.Extent);
             document.ActiveView.Extent = extent;
-            document.ActiveView.Refresh();
+            RefreshDocument(document, false);
             return new Dictionary<string, object> { { "layer", target.Name }, { "extent", EnvelopeInfo(extent) } };
         }
 
@@ -205,7 +273,7 @@ namespace ArcMapAI
                 throw new InvalidOperationException("当前地图没有带几何的选中要素。");
             PadExtent(selectedExtent, document.ActiveView.Extent);
             document.ActiveView.Extent = selectedExtent;
-            document.ActiveView.Refresh();
+            RefreshDocument(document, false);
             return new Dictionary<string, object> { { "selected_features", selectedCount }, { "extent", EnvelopeInfo(selectedExtent) } };
         }
 
@@ -213,8 +281,7 @@ namespace ArcMapAI
         {
             ILayer target = FindLayer(document.FocusMap, layer).Layer;
             target.Visible = visible;
-            document.ActiveView.Refresh();
-            document.UpdateContents();
+            RefreshDocument(document);
             return new Dictionary<string, object> { { "layer", target.Name }, { "visible", visible } };
         }
 
@@ -289,8 +356,7 @@ namespace ArcMapAI
                 stretch.StandardDeviationsParam = 2.0;
             stretch.Invert = JsonUtil.Bool(args, "invert", false);
             rasterLayer.Renderer = renderer;
-            document.ActiveView.Refresh();
-            document.UpdateContents();
+            RefreshDocument(document);
             return new Dictionary<string, object>
             {
                 { "layer", rasterLayer.Name },
@@ -365,8 +431,7 @@ namespace ArcMapAI
             ILayerEffects effects = geoLayer as ILayerEffects;
             if (effects != null && effects.SupportsTransparency)
                 effects.Transparency = (short)transparency;
-            document.ActiveView.Refresh();
-            document.UpdateContents();
+            RefreshDocument(document);
             return new Dictionary<string, object>
             {
                 { "layer", layer.Name },
@@ -487,8 +552,7 @@ namespace ArcMapAI
                 renderer.set_Label(i, RangeLabel(breaks[i], breaks[i + 1]));
             }
             geoLayer.Renderer = (IFeatureRenderer)renderer;
-            document.ActiveView.Refresh();
-            document.UpdateContents();
+            RefreshDocument(document);
             List<object> classInfo = new List<object>();
             for (int i = 0; i < actualClasses; i++)
             {
@@ -600,8 +664,7 @@ namespace ArcMapAI
                 ParseColor("#D9D9D9"), outline, lineWidth, markerSize, out defaultSymbolType);
             renderer.UseDefaultSymbol = true;
             geoLayer.Renderer = (IFeatureRenderer)renderer;
-            document.ActiveView.Refresh();
-            document.UpdateContents();
+            RefreshDocument(document);
             return new Dictionary<string, object>
             {
                 { "layer", layer.Name },
@@ -726,8 +789,7 @@ namespace ArcMapAI
                 RemoveNamedElements(container, "ArcMapAI.NorthArrow");
             }
 
-            document.ActiveView.Refresh();
-            document.UpdateContents();
+            RefreshDocument(document);
             return new Dictionary<string, object>
             {
                 { "active_view", document.ActiveView is IPageLayout ? "layout" : "data" },
@@ -879,8 +941,7 @@ namespace ArcMapAI
             if (!enabled)
             {
                 geoLayer.DisplayAnnotation = false;
-                document.ActiveView.Refresh();
-                document.UpdateContents();
+                RefreshDocument(document);
                 return new Dictionary<string, object> { { "layer", layer.Name }, { "labels_visible", false } };
             }
 
@@ -906,8 +967,7 @@ namespace ArcMapAI
             properties.WhereClause = "";
             annotations.Add(properties);
             geoLayer.DisplayAnnotation = true;
-            document.ActiveView.Refresh();
-            document.UpdateContents();
+            RefreshDocument(document);
             return new Dictionary<string, object>
             {
                 { "layer", layer.Name },
@@ -1050,7 +1110,7 @@ namespace ArcMapAI
             filter.WhereClause = JsonUtil.String(args, "where_clause", "");
             IFeatureSelection selection = (IFeatureSelection)featureLayer;
             selection.SelectFeatures(filter, selectionMethod, false);
-            document.ActiveView.Refresh();
+            RefreshDocument(document, false);
             int count = selection.SelectionSet == null ? 0 : selection.SelectionSet.Count;
             return new Dictionary<string, object>
             {
@@ -1074,7 +1134,7 @@ namespace ArcMapAI
                     throw new InvalidOperationException("该图层不支持要素选择: " + layer);
                 selection.Clear();
             }
-            document.ActiveView.Refresh();
+            RefreshDocument(document, false);
             return new Dictionary<string, object> { { "cleared", String.IsNullOrWhiteSpace(layer) ? "all" : layer } };
         }
 
@@ -1139,8 +1199,7 @@ namespace ArcMapAI
                 stage = "添加图层到地图";
                 layer.Name = String.IsNullOrWhiteSpace(displayName) ? DefaultLayerName(dataPath) : displayName;
                 document.FocusMap.AddLayer(layer);
-                document.ActiveView.Refresh();
-                document.UpdateContents();
+                RefreshDocument(document);
                 return new Dictionary<string, object> { { "layer", layer.Name }, { "data_path", dataPath }, { "added", true } };
             }
             catch (Exception ex)
@@ -1155,8 +1214,7 @@ namespace ArcMapAI
             ILayer target = FindLayer(document.FocusMap, layer).Layer;
             string name = target.Name;
             document.FocusMap.DeleteLayer(target);
-            document.ActiveView.Refresh();
-            document.UpdateContents();
+            RefreshDocument(document);
             return new Dictionary<string, object> { { "layer", name }, { "removed_from_document", true }, { "disk_data_deleted", false } };
         }
 

@@ -63,6 +63,12 @@
     <Compile Include="..\..\src\ArcMapAI\ReplicationWorkflow.cs">
       <Link>Source\ReplicationWorkflow.cs</Link>
     </Compile>
+    <Compile Include="..\..\src\ArcMapAI\LlmContext.cs">
+      <Link>Source\LlmContext.cs</Link>
+    </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ToolCatalog.cs">
+      <Link>Source\ToolCatalog.cs</Link>
+    </Compile>
     <Compile Include="..\..\src\ArcMapAI\ChatImageAttachment.cs">
       <Link>Source\ChatImageAttachment.cs</Link>
     </Compile>
