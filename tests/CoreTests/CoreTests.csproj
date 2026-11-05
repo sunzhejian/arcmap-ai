@@ -57,6 +57,12 @@
     <Compile Include="..\..\src\ArcMapAI\CommandSuggestionLayout.cs">
       <Link>Source\CommandSuggestionLayout.cs</Link>
     </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ChatFileAttachment.cs">
+      <Link>Source\ChatFileAttachment.cs</Link>
+    </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ReplicationWorkflow.cs">
+      <Link>Source\ReplicationWorkflow.cs</Link>
+    </Compile>
     <Compile Include="..\..\src\ArcMapAI\ChatImageAttachment.cs">
       <Link>Source\ChatImageAttachment.cs</Link>
     </Compile>

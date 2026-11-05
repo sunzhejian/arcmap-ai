@@ -18,6 +18,7 @@ namespace CoreTests
             {
                 TestQuickCommands();
                 TestCommandSorting();
+                TestReplicationWorkflow();
                 TestCommandSuggestionLayout();
                 TestConversationMemory();
                 TestColorParsing();
@@ -39,7 +40,7 @@ namespace CoreTests
 
         private static void TestQuickCommands()
         {
-            Assert(QuickCommands.All.Length == 17, "快捷指令数量应为 17");
+            Assert(QuickCommands.All.Length == 18, "快捷指令数量应为 18");
             HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
             foreach (QuickCommand command in QuickCommands.All)
             {
@@ -79,6 +80,49 @@ namespace CoreTests
                 Assert(previous == "" || comparison <= 0, "首字母排序不单调");
                 previous = command.SortInitial;
             }
+            Pass();
+        }
+
+        private static void TestReplicationWorkflow()
+        {
+            Assert(!ReplicationWorkflow.HasReference(null, null), "没有附件时不应启动复刻");
+            Assert(ReplicationWorkflow.ReferenceKind(@"C:\ref\map.mxd") == "mxd", "MXD 类型判断错误");
+            Assert(ReplicationWorkflow.ReferenceKind(@"C:\ref\roads.shp") == "spatial", "Shapefile 类型判断错误");
+            Assert(ReplicationWorkflow.ReferenceKind(@"C:\ref\dem.tif") == "spatial", "GeoTIFF 应作为空间数据而不是视觉截图");
+            Assert(ReplicationWorkflow.ReferenceKind(@"C:\ref\notes.csv") == "text", "CSV 类型判断错误");
+            Assert(ReplicationWorkflow.IsVisualReference(@"C:\ref\map.png"), "PNG 应作为视觉参考");
+            Assert(!ReplicationWorkflow.IsVisualReference(@"C:\ref\dem.tif"), "TIF 不应误当视觉参考");
+
+            List<ChatFileAttachment> files = new List<ChatFileAttachment>
+            {
+                new ChatFileAttachment { FilePath = @"C:\ref\map.mxd", Name = "map.mxd", SizeBytes = 1024 },
+                new ChatFileAttachment { FilePath = @"C:\ref\spec.csv", Name = "spec.csv", SizeBytes = 200 },
+                new ChatFileAttachment { FilePath = @"C:\ref\roads.shp", Name = "roads.shp", SizeBytes = 4096 }
+            };
+            Assert(ReplicationWorkflow.HasReference(null, files), "有参考文件时可启动复刻");
+            using (Bitmap bitmap = new Bitmap(2, 2))
+            {
+                ChatImageAttachment image = ChatImageAttachment.FromImage(bitmap);
+                string prompt = ReplicationWorkflow.BuildPrompt("照这张图复刻", image, files);
+                Assert(prompt.Contains("【全方位复刻任务"), "复刻任务标题缺失");
+                Assert(prompt.Contains("inspect_mxd") && prompt.Contains("read_text_file") &&
+                    prompt.Contains("add_feature_layer"), "复刻协议缺少参考读取工具");
+                Assert(prompt.Contains("get_map_info") && prompt.Contains("get_layer_fields") &&
+                    prompt.Contains("compose_map_layout") && prompt.Contains("export_map"),
+                    "复刻协议缺少执行/核验步骤");
+                Assert(prompt.Contains("不得自动调用 open_mxd"), "复刻协议缺少安全边界");
+                Assert(prompt.Contains("2×2"), "复刻协议应报告截图尺寸");
+            }
+            string noReference = ReplicationWorkflow.BuildPrompt("复刻", null, null);
+            Assert(noReference.Contains("没有可用参考材料"), "无参考材料时应提示用户补充");
+            Assert(ReplicationWorkflow.ShouldRequestExecution("复刻计划如下…", 0, 0),
+                "首轮只给计划时应要求立即执行工具");
+            Assert(!ReplicationWorkflow.ShouldRequestExecution("请上传清晰的参考图", 0, 0),
+                "要求补充材料时不应强制继续执行");
+            Assert(!ReplicationWorkflow.ShouldRequestExecution("计划如下…", 1, 0),
+                "已有工具执行结果后不应重复催促");
+            Assert(!ReplicationWorkflow.ShouldRequestExecution("计划如下…", 0, 1),
+                "只允许一次执行催促");
             Pass();
         }
 

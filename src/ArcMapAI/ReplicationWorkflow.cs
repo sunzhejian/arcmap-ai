@@ -1,0 +1,158 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+namespace ArcMapAI
+{
+    // Builds a deterministic, verifiable replication protocol. The prompt does
+    // not claim that any attachment has been read: it instructs the model which
+    // read-only tool should inspect each reference first.
+    internal static class ReplicationWorkflow
+    {
+        internal const string CommandId = "full-replication";
+
+        internal const string CommandPrompt =
+            "以我提供的参考文件或截图为基准，全方位复刻当前 ArcMap 地图：读取参考信息、核对当前文档和图层字段，制定复刻清单，依次处理数据/图层、符号与配色、标注、版面整饰、视图范围，最后逐项核验并如实报告已完成与无法自动完成的部分。";
+
+        public static bool HasReference(ChatImageAttachment image, IEnumerable<ChatFileAttachment> files)
+        {
+            if (image != null)
+                return true;
+            if (files == null)
+                return false;
+            foreach (ChatFileAttachment file in files)
+            {
+                if (file != null)
+                    return true;
+            }
+            return false;
+        }
+
+        public static string ReferenceKind(string path)
+        {
+            string extension = Path.GetExtension(path ?? "").ToLowerInvariant();
+            switch (extension)
+            {
+                case ".mxd":
+                    return "mxd";
+                case ".png":
+                case ".jpg":
+                case ".jpeg":
+                case ".bmp":
+                case ".gif":
+                    return "image";
+                case ".txt":
+                case ".csv":
+                case ".tsv":
+                case ".json":
+                case ".xml":
+                case ".md":
+                case ".sql":
+                case ".log":
+                    return "text";
+                case ".shp":
+                case ".gdb":
+                case ".tif":
+                case ".tiff":
+                case ".jpgw":
+                case ".tfw":
+                case ".sid":
+                case ".img":
+                    return "spatial";
+                case ".pdf":
+                case ".docx":
+                case ".doc":
+                case ".xlsx":
+                case ".xls":
+                    return "document";
+                default:
+                    return "other";
+            }
+        }
+
+        public static bool IsVisualReference(string path)
+        {
+            return ReferenceKind(path) == "image";
+        }
+
+        // A replication request must not stop at a plan on the first model reply.
+        // One nudge is enough; a genuine request for missing material must stop.
+        public static bool ShouldRequestExecution(string finalContent, long completedToolRounds,
+            int nudges)
+        {
+            if (completedToolRounds > 0 || nudges > 0)
+                return false;
+            string value = finalContent ?? "";
+            string[] blockers = { "请上传", "请提供", "请补充", "无法读取", "无法继续", "需要用户" };
+            foreach (string blocker in blockers)
+            {
+                if (value.IndexOf(blocker, StringComparison.Ordinal) >= 0)
+                    return false;
+            }
+            return true;
+        }
+
+        public static string BuildPrompt(string userText, ChatImageAttachment image,
+            IEnumerable<ChatFileAttachment> files)
+        {
+            StringBuilder builder = new StringBuilder();
+            builder.AppendLine("【全方位复刻任务｜用户已授权连续执行多轮工具】");
+            builder.AppendLine(String.IsNullOrWhiteSpace(userText)
+                ? CommandPrompt
+                : userText.Trim());
+            builder.AppendLine();
+            builder.AppendLine("参考材料状态：附件路径只是引用，不代表你已读取文件。");
+            if (image != null)
+            {
+                builder.Append("- 参考截图：已作为视觉输入附加，")
+                    .Append(image.Width).Append("×").Append(image.Height)
+                    .AppendLine("；先识别图中地图类型、图层、颜色、符号、标注、图例、标题、比例尺、指北针、来源和可见文字，看不清的部分必须明确说明。");
+            }
+            List<ChatFileAttachment> list = new List<ChatFileAttachment>();
+            if (files != null)
+            {
+                foreach (ChatFileAttachment file in files)
+                {
+                    if (file != null)
+                        list.Add(file);
+                }
+            }
+            foreach (ChatFileAttachment file in list)
+            {
+                string kind = ReferenceKind(file.FilePath);
+                builder.Append("- ").Append(file.Name).Append(" | ").Append(file.FilePath)
+                    .Append(" | ").Append(DescribeKind(kind)).AppendLine();
+            }
+            if (image == null && list.Count == 0)
+                builder.AppendLine("- 没有可用参考材料：先要求用户上传截图或文件，不要猜测目标外观。");
+
+            builder.AppendLine();
+            builder.AppendLine("严格按以下阶段执行，工具可连续多轮调用，直到完成或遇到真实阻塞：");
+            builder.AppendLine("1. 读取参考：图片用视觉能力；.mxd 用 inspect_mxd 只读检查（不自动切换当前文档）；文本/CSV/JSON/XML 用 read_text_file；空间数据先用 list_directory 核对路径，再在适用时调用 add_feature_layer；目录用 list_directory。不得把路径当作已读取的内容。");
+            builder.AppendLine("2. 读取基准：调用 get_map_info、list_layers、get_layer_fields、get_cartography_guidelines，确认当前文档、活动视图、坐标系、图层顺序、字段和可用工具。");
+            builder.AppendLine("3. 制定复刻清单：逐项列出可复刻的数据/图层、分级或唯一值配色、单色符号、栅格色带、标注、图层显隐、版面要素、视图范围和导出；无法从参考材料确认的内容标记为待确认，不要臆测。");
+            builder.AppendLine("4. 按清单执行：使用 add_feature_layer、set_layer_visibility、set_raster_symbology、set_vector_symbology、set_graduated_colors、set_unique_value_colors、set_layer_labels、compose_map_layout、缩放工具等。调用任何字段工具前必须先用 get_layer_fields 核对真实字段名；连续数据默认 viridis，分类数据默认 ColorBrewer Dark2，分级默认 3–7 级。");
+            builder.AppendLine("5. 标注与版面：set_layer_labels 使用真实字段并清空旧 WhereClause；compose_map_layout 只替换 ArcMapAI 同名元素；标题、图例、比例尺、指北针、来源需以参考材料为依据，缺失时如实说明或询问。");
+            builder.AppendLine("6. 核验：每批操作后用 get_map_info、list_layers、get_layer_fields 重新读取实际状态；工具失败要解释真实原因并调整参数，不得声称已完成。只改当前 MXD 显示，不改源数据。");
+            builder.AppendLine("7. 导出：只有用户给出目标路径时才调用 export_map，明确 PNG/JPEG/PDF 与 DPI；禁止覆盖已有文件。");
+            builder.AppendLine("8. 最终汇报：用简体中文列出实际调用的工具、成功项、失败项、剩余人工步骤和仍无法确认的视觉细节。");
+            builder.AppendLine();
+            builder.AppendLine("安全边界：不得自动调用 open_mxd 切换当前文档，不得自动保存当前 MXD，不得自动复制或删除磁盘文件；移除图层、导出、打开其他 MXD、copy_file、delete_file 均需用户明确确认具体对象。不要伪造颜色数值、字段值、图层数量、坐标系统或导出结果。");
+            return builder.ToString();
+        }
+
+        private static string DescribeKind(string kind)
+        {
+            switch (kind)
+            {
+                case "mxd": return "参考 MXD，优先 inspect_mxd 只读检查";
+                case "image": return "参考图片，优先视觉识别；也可从本地路径读取";
+                case "text": return "参考文本/表格，优先 read_text_file";
+                case "spatial": return "候选空间数据，核对路径后再考虑 add_feature_layer";
+                case "document": return "文档附件；当前无本地解析工具，先告知限制并询问可用文本摘录";
+                default: return "其他附件，先用 list_directory/read_text_file 判断，无法读取则如实说明";
+            }
+        }
+    }
+}

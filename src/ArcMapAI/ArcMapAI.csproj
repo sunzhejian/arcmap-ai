@@ -82,6 +82,7 @@
     <Compile Include="ArcMapAIInfo.cs" />
     <Compile Include="AppLog.cs" />
     <Compile Include="ChatFileAttachment.cs" />
+    <Compile Include="ReplicationWorkflow.cs" />
     <Compile Include="ConversationMemory.cs" />
     <Compile Include="ConversationStore.cs" />
     <Compile Include="CommandSuggestionLayout.cs" />

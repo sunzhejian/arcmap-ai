@@ -23,6 +23,7 @@ namespace ArcMapAI
         private readonly Label _commandResizeHandle = new Label();
         private readonly QuickCommandUsage _commandUsage = QuickCommandUsage.Load();
         private readonly Button _sortModeButton = new Button();
+        private readonly Button _replicateButton = new Button();
         private readonly Panel _imageBar = new Panel();
         private readonly PictureBox _imagePreview = new PictureBox();
         private readonly Label _imageInfo = new Label();
@@ -44,6 +45,7 @@ namespace ArcMapAI
         private int _resizeStartHeight;
         private bool _loadingModels;
         private bool _settingInput;
+        private bool _replicationMode;
         private bool _disposing;
         private System.Windows.Forms.Timer _commandLayoutTimer;
         private CancellationTokenSource _cancellation;
@@ -95,6 +97,7 @@ namespace ArcMapAI
                 return;
             }
             _memory = _sessions.StartNew();
+            _replicationMode = false;
             _agent.Reset();
             ClearAttachedImage();
             ClearAttachedFiles();
@@ -133,12 +136,90 @@ namespace ArcMapAI
                     return;
                 }
                 _memory = _sessions.Current;
+                _replicationMode = false;
                 ClearAttachedImage();
                 ClearAttachedFiles();
                 RenderConversation("已打开历史会话，共 ");
                 _status.Text = "已打开历史会话 · " + (_memory.Count / 2) + " 轮";
                 _input.Focus();
             }
+        }
+
+        private async void ReplicateButtonClick(object sender, EventArgs e)
+        {
+            await StartReplicationAsync();
+        }
+
+        private async Task StartReplicationAsync()
+        {
+            if (!_send.Enabled)
+            {
+                _status.Text = "正在处理当前请求，完成后再启动复刻";
+                return;
+            }
+            if (!ReplicationWorkflow.HasReference(_attachedImage, _attachedFiles))
+            {
+                using (OpenFileDialog dialog = new OpenFileDialog())
+                {
+                    dialog.Title = "选择参考截图、MXD、文本或空间数据";
+                    dialog.Multiselect = true;
+                    dialog.CheckFileExists = true;
+                    dialog.RestoreDirectory = true;
+                    dialog.Filter = "参考图片|*.png;*.jpg;*.jpeg;*.bmp;*.gif|地图与数据文件|*.mxd;*.shp;*.tif;*.tiff;*.csv;*.txt;*.json;*.xml;*.md;*.pdf|所有文件|*.*";
+                    if (dialog.ShowDialog(FindForm()) != DialogResult.OK)
+                        return;
+                    AttachReferenceFiles(dialog.FileNames);
+                }
+            }
+            if (!ReplicationWorkflow.HasReference(_attachedImage, _attachedFiles))
+            {
+                _status.Text = "请先选择可读取的参考图片或文件";
+                return;
+            }
+            _settingInput = true;
+            try
+            {
+                _input.Text = ReplicationWorkflow.CommandPrompt;
+                _input.SelectionStart = _input.TextLength;
+                _input.SelectionLength = 0;
+            }
+            finally
+            {
+                _settingInput = false;
+            }
+            HideCommandSuggestions();
+            _replicationMode = true;
+            _status.Text = "全方位复刻已启动 · 正在读取参考材料";
+            await SendAsync();
+        }
+
+        private void AttachReferenceFiles(IEnumerable<string> paths)
+        {
+            List<string> ordinaryFiles = new List<string>();
+            foreach (string path in paths)
+            {
+                if (String.IsNullOrWhiteSpace(path))
+                    continue;
+                if (ReplicationWorkflow.IsVisualReference(path) && _attachedImage == null)
+                {
+                    try
+                    {
+                        ChatImageAttachment image = ChatImageAttachment.FromFile(path);
+                        if (image != null)
+                        {
+                            SetAttachedImage(image);
+                            continue;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _status.Text = "读取参考图片失败：" + ex.GetBaseException().Message;
+                    }
+                }
+                ordinaryFiles.Add(path);
+            }
+            if (ordinaryFiles.Count > 0)
+                AddAttachedFiles(ordinaryFiles);
         }
 
         private void BuildUi()
@@ -236,12 +317,13 @@ namespace ArcMapAI
             TableLayoutPanel commandBar = new TableLayoutPanel();
             commandBar.Dock = DockStyle.Fill;
             commandBar.BackColor = Color.White;
-            commandBar.ColumnCount = 3;
+            commandBar.ColumnCount = 4;
             commandBar.RowCount = 1;
             commandBar.Padding = new Padding(8, 3, 8, 3);
             commandBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
             commandBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             commandBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
+            commandBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 64));
             Button commandSet = new Button
             {
                 Text = "指令 /ai",
@@ -265,6 +347,14 @@ namespace ArcMapAI
             _sortModeButton.Margin = new Padding(7, 0, 0, 0);
             _sortModeButton.Click += delegate { ToggleCommandSortMode(); };
             commandBar.Controls.Add(_sortModeButton, 2, 0);
+            _replicateButton.Text = "复刻";
+            _replicateButton.Dock = DockStyle.Fill;
+            _replicateButton.FlatStyle = FlatStyle.Flat;
+            _replicateButton.BackColor = Color.FromArgb(42, 111, 219);
+            _replicateButton.ForeColor = Color.White;
+            _replicateButton.Margin = new Padding(5, 0, 0, 0);
+            _replicateButton.Click += ReplicateButtonClick;
+            commandBar.Controls.Add(_replicateButton, 3, 0);
             UpdateSortModeButton();
             root.Controls.Add(commandBar, 0, 2);
 
@@ -875,8 +965,12 @@ namespace ArcMapAI
                 _settingInput = false;
             }
             HideCommandSuggestions();
+            _replicationMode = String.Equals(command.Id, ReplicationWorkflow.CommandId,
+                StringComparison.Ordinal);
             _input.Focus();
-            _status.Text = "已填入：" + command.Title + "（" + _commandUsage.GetUseCount(command.Id) + " 次）";
+            _status.Text = _replicationMode
+                ? "全方位复刻已填入：附加参考图/文件后按 Enter，或点击“复刻”一键启动"
+                : "已填入：" + command.Title + "（" + _commandUsage.GetUseCount(command.Id) + " 次）";
         }
 
         protected override void OnResize(EventArgs e)
@@ -911,7 +1005,7 @@ namespace ArcMapAI
                 if (form.ShowDialog(FindForm()) == DialogResult.OK)
                 {
                     RefreshModels();
-                    _agent.Reset();
+                    _agent.RestoreHistory(_memory.ForModel());
                 }
             }
         }
@@ -988,7 +1082,13 @@ namespace ArcMapAI
         {
             ChatImageAttachment image = _attachedImage;
             List<ChatFileAttachment> files = new List<ChatFileAttachment>(_attachedFiles);
+            bool replication = _replicationMode;
             string text = _input.Text.Trim();
+            if (replication && !ReplicationWorkflow.HasReference(image, files))
+            {
+                _status.Text = "全方位复刻需要至少一张参考图或一个参考文件";
+                return;
+            }
             if (String.IsNullOrEmpty(text) && image == null && files.Count == 0)
                 return;
             if (String.IsNullOrEmpty(text))
@@ -1003,7 +1103,10 @@ namespace ArcMapAI
             _input.Clear();
             ClearAttachedImage();
             ClearAttachedFiles();
+            _replicationMode = false;
             StringBuilder display = new StringBuilder();
+            if (replication)
+                display.AppendLine("【全方位复刻】");
             if (image != null)
                 display.Append("[图片 ").Append(image.Width).Append("×").Append(image.Height).Append("]\n");
             foreach (ChatFileAttachment file in files)
@@ -1011,6 +1114,8 @@ namespace ArcMapAI
             display.Append(text);
             AppendMessage("你", display.ToString(), Color.FromArgb(24, 87, 164));
             string prompt = ChatFileAttachment.BuildPrompt(text, files);
+            if (replication)
+                prompt = ReplicationWorkflow.BuildPrompt(prompt, image, files);
             SetBusy(true);
             _cancellation = new CancellationTokenSource();
             Progress<string> progress = new Progress<string>(message => _status.Text = message);
@@ -1020,7 +1125,7 @@ namespace ArcMapAI
                 AppendMessage("ArcMap AI", answer, Color.FromArgb(35, 46, 62));
                 bool saved = _memory.AppendExchange(display.ToString(), answer);
                 if (saved)
-                    _status.Text = "完成 · 会话已保存";
+                    _status.Text = (replication ? "复刻流程已执行 · " : "完成 · ") + "会话已保存";
                 else
                 {
                     AppLog.Error("memory", _memory.LastError);
@@ -1059,6 +1164,7 @@ namespace ArcMapAI
             _input.ReadOnly = busy;
             _removeImage.Enabled = !busy;
             _removeFile.Enabled = !busy;
+            _replicateButton.Enabled = !busy;
             if (busy) _status.Text = "正在处理…";
         }
 
