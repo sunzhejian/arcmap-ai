@@ -863,7 +863,8 @@ namespace ArcMapAI
                 high.ToString("0.##", CultureInfo.InvariantCulture);
         }
 
-        private static object SetLayerLabels(IMxDocument document, IDictionary<string, object> args)        {
+        private static object SetLayerLabels(IMxDocument document, IDictionary<string, object> args)
+        {
             string layerId = Required(args, "layer");
             ILayer layer = FindLayer(document.FocusMap, layerId).Layer;
             IFeatureLayer featureLayer = layer as IFeatureLayer;
@@ -873,6 +874,7 @@ namespace ArcMapAI
 
             bool enabled = JsonUtil.Bool(args, "enabled", true);
             IAnnotateLayerPropertiesCollection annotations = geoLayer.AnnotationProperties;
+            int replacedClasses = annotations.Count;
             annotations.Clear();
             if (!enabled)
             {
@@ -899,6 +901,9 @@ namespace ArcMapAI
             textSymbol.Color = ParseColor(color);
             labelEngine.Symbol = textSymbol;
             IAnnotateLayerProperties properties = (IAnnotateLayerProperties)labelEngine;
+            // Never inherit a stale label-class SQL filter. A truncated clause
+            // such as "CLASS" = causes repeated FDO drawing errors.
+            properties.WhereClause = "";
             annotations.Add(properties);
             geoLayer.DisplayAnnotation = true;
             document.ActiveView.Refresh();
@@ -910,6 +915,8 @@ namespace ArcMapAI
                 { "field", field.Name },
                 { "font_size", fontSize },
                 { "color", color },
+                { "where_clause", "" },
+                { "replaced_label_classes", replacedClasses },
                 { "source_data_modified", false }
             };
         }
