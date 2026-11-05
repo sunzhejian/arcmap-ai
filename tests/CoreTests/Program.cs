@@ -17,6 +17,7 @@ namespace CoreTests
             {
                 TestQuickCommands();
                 TestCommandSorting();
+                TestCommandSuggestionLayout();
                 TestColorParsing();
                 TestClassificationBreaks();
                 TestThinkingRequest();
@@ -76,6 +77,33 @@ namespace CoreTests
                 Assert(previous == "" || comparison <= 0, "首字母排序不单调");
                 previous = command.SortInitial;
             }
+            Pass();
+        }
+
+        private static void TestCommandSuggestionLayout()
+        {
+            Rectangle normal = CommandSuggestionLayout.Calculate(
+                new Size(630, 1259), 1070, 21, 17, 233, 14);
+            Assert(normal.Width == 614, "候选框应保留面板左右边距");
+            Assert(normal.Right <= 630, "候选框不能越出面板右边界");
+            Assert(normal.Height == 233, "正常面板应保留用户设置的候选框高度");
+            Assert(normal.Bottom == 1066, "候选框应紧贴输入框上方");
+
+            Rectangle narrow = CommandSuggestionLayout.Calculate(
+                new Size(160, 1259), 1070, 21, 17, 233, 14);
+            Assert(narrow.IsEmpty, "Pin 切换出现窄宿主时应暂时收起候选框");
+
+            Rectangle minimum = CommandSuggestionLayout.Calculate(
+                new Size(236, 500), 300, 21, 17, 233, 14);
+            Assert(minimum.Width == 220 && minimum.Right == 228, "最小宽度候选框不能越界");
+            Assert(minimum.Bottom == 296, "最小宽度不应改变候选框位置");
+
+            Rectangle shortHost = CommandSuggestionLayout.Calculate(
+                new Size(630, 300), 100, 21, 17, 442, 14);
+            Assert(shortHost.Height == 74, "临时缩小高度时应限制候选框高度");
+            Assert(CommandSuggestionLayout.Calculate(
+                new Size(630, 1259), 1070, 21, 17, 233, 14) == normal,
+                "相同宿主尺寸重复布局应保持稳定");
             Pass();
         }
 

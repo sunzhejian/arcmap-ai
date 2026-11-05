@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -24,17 +25,25 @@ namespace ArcMapAI
         private readonly PictureBox _imagePreview = new PictureBox();
         private readonly Label _imageInfo = new Label();
         private readonly Button _removeImage = new Button();
+        private readonly ListBox _fileList = new ListBox();
+        private readonly Button _removeFile = new Button();
+        private readonly List<ChatFileAttachment> _attachedFiles = new List<ChatFileAttachment>();
         private const int CommandResizeHandleHeight = 14;
+        private const int AttachmentRowHeight = 46;
         private TableLayoutPanel _rootLayout;
         private RowStyle _imageRowStyle;
+        private RowStyle _imagePreviewRowStyle;
+        private RowStyle _fileRowStyle;
         private ChatImageAttachment _attachedImage;
         private bool _resizingCommandList;
+        private bool _commandSuggestionsRequested;
         private int _commandListBottom;
         private int _resizeStartCursorY;
         private int _resizeStartHeight;
         private bool _loadingModels;
         private bool _settingInput;
         private bool _disposing;
+        private System.Windows.Forms.Timer _commandLayoutTimer;
         private CancellationTokenSource _cancellation;
 
         public AiChatControl()
@@ -46,7 +55,7 @@ namespace ArcMapAI
             SuspendLayout();
             BuildUi();
             ResumeLayout(true);
-            AppendMessage("ArcMap AI", "输入 /ai 选择 GIS 指令，Ctrl+V 可粘贴截图。Enter 发送，Shift+Enter 换行。", Color.FromArgb(35, 46, 62));
+            AppendMessage("ArcMap AI", "输入 /ai 选择 GIS 指令，Ctrl+V 可粘贴截图或文件。Enter 发送，Shift+Enter 换行。", Color.FromArgb(35, 46, 62));
         }
 
         private void BuildUi()
@@ -179,14 +188,19 @@ namespace ArcMapAI
             _imageBar.Dock = DockStyle.Fill;
             _imageBar.BackColor = Color.White;
             _imageBar.Visible = false;
+            _imageBar.Height = 54;
             TableLayoutPanel imageLayout = new TableLayoutPanel();
             imageLayout.Dock = DockStyle.Fill;
             imageLayout.ColumnCount = 3;
-            imageLayout.RowCount = 1;
+            imageLayout.RowCount = 2;
             imageLayout.Padding = new Padding(8, 4, 8, 4);
             imageLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 70));
             imageLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            imageLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 62));
+            imageLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
+            _imagePreviewRowStyle = new RowStyle(SizeType.Absolute, AttachmentRowHeight);
+            _fileRowStyle = new RowStyle(SizeType.Absolute, 0);
+            imageLayout.RowStyles.Add(_imagePreviewRowStyle);
+            imageLayout.RowStyles.Add(_fileRowStyle);
             _imagePreview.Dock = DockStyle.Fill;
             _imagePreview.Margin = new Padding(0, 0, 8, 0);
             _imagePreview.SizeMode = PictureBoxSizeMode.Zoom;
@@ -197,17 +211,31 @@ namespace ArcMapAI
             _imageInfo.AutoEllipsis = true;
             _imageInfo.ForeColor = Color.DimGray;
             imageLayout.Controls.Add(_imageInfo, 1, 0);
-            _removeImage.Text = "移除";
+            _removeImage.Text = "移除图片";
             _removeImage.Dock = DockStyle.Fill;
             _removeImage.FlatStyle = FlatStyle.System;
             _removeImage.Margin = new Padding(8, 2, 0, 2);
             _removeImage.Click += delegate
             {
                 ClearAttachedImage();
-                _status.Text = "已移除图片";
+                _status.Text = "已从对话移除图片，不会删除磁盘文件";
                 _input.Focus();
             };
             imageLayout.Controls.Add(_removeImage, 2, 0);
+
+            _fileList.Dock = DockStyle.Fill;
+            _fileList.IntegralHeight = false;
+            _fileList.HorizontalScrollbar = true;
+            _fileList.Font = new Font(Font.FontFamily, 8.5F);
+            _fileList.TabStop = false;
+            imageLayout.SetColumnSpan(_fileList, 2);
+            imageLayout.Controls.Add(_fileList, 0, 1);
+            _removeFile.Text = "移除文件";
+            _removeFile.Dock = DockStyle.Fill;
+            _removeFile.FlatStyle = FlatStyle.System;
+            _removeFile.Margin = new Padding(8, 0, 0, 2);
+            _removeFile.Click += delegate { RemoveSelectedFile(); };
+            imageLayout.Controls.Add(_removeFile, 2, 1);
             _imageBar.Controls.Add(imageLayout);
             root.Controls.Add(_imageBar, 0, 4);
 
@@ -267,6 +295,13 @@ namespace ArcMapAI
             Controls.Add(_commandResizeHandle);
             _commandResizeHandle.BringToFront();
             _commandList.BringToFront();
+            _commandLayoutTimer = new System.Windows.Forms.Timer { Interval = 120 };
+            _commandLayoutTimer.Tick += delegate
+            {
+                _commandLayoutTimer.Stop();
+                if (!_disposing && IsHandleCreated)
+                    PositionCommandSuggestions();
+            };
         }
 
         private void ShowAllCommandSuggestions()
@@ -310,25 +345,35 @@ namespace ArcMapAI
             rows = Math.Max(1, rows);
             _commandList.Height = rows * _commandList.ItemHeight + 2;
             _commandList.Visible = true;
+            _commandSuggestionsRequested = true;
             PositionCommandSuggestions();
-            _commandList.BringToFront();
+            if (_commandList.Visible)
+                _commandList.BringToFront();
         }
 
         private void PositionCommandSuggestions()
         {
-            if (_commandList == null || !_commandList.Visible)
+            if (_commandList == null || !_commandSuggestionsRequested)
                 return;
-            int inputTop = PointToClient(_input.PointToScreen(Point.Empty)).Y;
-            _commandListBottom = Math.Max(CommandResizeHandleHeight + 12, inputTop - 4);
-            int maximumHeight = Math.Max(_commandList.ItemHeight + 2,
-                _commandListBottom - 8 - CommandResizeHandleHeight);
-            int maximumByItems = Math.Min(_commandList.Items.Count, QuickCommandUsage.MaximumPopupRows) * _commandList.ItemHeight + 2;
-            if (maximumByItems < _commandList.ItemHeight + 2)
-                maximumByItems = _commandList.ItemHeight + 2;
-            int minimumHeight = Math.Max(1, Math.Min(2, _commandList.Items.Count)) * _commandList.ItemHeight + 2;
-            int height = Math.Max(minimumHeight, Math.Min(_commandList.Height, Math.Min(maximumHeight, maximumByItems)));
-            _commandList.SetBounds(8, _commandListBottom - height,
-                Math.Max(220, ClientSize.Width - 16), height);
+            int inputTop = _input.Top + _input.Parent.Top;
+            for (Control parent = _input.Parent.Parent; parent != null && parent != this; parent = parent.Parent)
+                inputTop += parent.Top;
+            Rectangle bounds = CommandSuggestionLayout.Calculate(ClientSize, inputTop,
+                _commandList.ItemHeight, _commandList.Items.Count,
+                _commandUsage.PopupRows * _commandList.ItemHeight + 2,
+                CommandResizeHandleHeight);
+            if (bounds.IsEmpty)
+            {
+                // ArcMap moves the same child HWND when the Pin state changes. Keep
+                // the command/query state, but do not stretch beyond a narrow host.
+                _commandList.Visible = false;
+                _commandResizeHandle.Visible = false;
+                return;
+            }
+            _commandListBottom = bounds.Bottom;
+            _commandList.Visible = true;
+            if (_commandList.Bounds != bounds)
+                _commandList.Bounds = bounds;
             UpdateCommandResizeHandle();
         }
 
@@ -346,6 +391,7 @@ namespace ArcMapAI
 
         private void HideCommandSuggestions()
         {
+            _commandSuggestionsRequested = false;
             if (_commandList != null)
                 _commandList.Visible = false;
             if (_commandResizeHandle != null)
@@ -444,9 +490,7 @@ namespace ArcMapAI
                 _imagePreview.Image = new Bitmap(image);
             int kilobytes = (attachment.JpegBytes.Length + 1023) / 1024;
             _imageInfo.Text = "图片 " + attachment.Width + "×" + attachment.Height + " · " + kilobytes + " KB";
-            _imageRowStyle.Height = 54;
-            _imageBar.Visible = true;
-            _rootLayout.PerformLayout();
+            UpdateAttachmentBar();
             HideCommandSuggestions();
             _status.Text = "已附加图片；Ctrl+V 可替换，Enter 发送";
             _input.Focus();
@@ -460,9 +504,129 @@ namespace ArcMapAI
             if (preview != null)
                 preview.Dispose();
             _imageInfo.Text = "";
-            _imageBar.Visible = false;
+            UpdateAttachmentBar();
+        }
+
+        private bool TryAttachClipboardFiles()
+        {
+            try
+            {
+                if (!Clipboard.ContainsFileDropList())
+                    return false;
+                List<string> paths = new List<string>();
+                foreach (string file in Clipboard.GetFileDropList())
+                {
+                    if (!IsImagePath(file))
+                        paths.Add(file);
+                }
+                return AddAttachedFiles(paths);
+            }
+            catch (Exception ex)
+            {
+                _status.Text = "读取剪贴板文件失败：" + ex.GetBaseException().Message;
+                return false;
+            }
+        }
+
+        private bool TryAttachClipboardPath()
+        {
+            try
+            {
+                if (!Clipboard.ContainsText())
+                    return false;
+                string value = Clipboard.GetText().Trim().Trim('"');
+                if (value.IndexOfAny(new[] { '\r', '\n' }) >= 0 || !File.Exists(value))
+                    return false;
+                return AddAttachedFiles(new[] { value });
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool AddAttachedFiles(IEnumerable<string> paths)
+        {
+            bool added = false;
+            foreach (string path in paths)
+            {
+                ChatFileAttachment file = ChatFileAttachment.FromPath(path);
+                if (file == null)
+                    continue;
+                bool duplicate = false;
+                foreach (ChatFileAttachment existing in _attachedFiles)
+                {
+                    if (String.Equals(existing.FilePath, file.FilePath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (duplicate)
+                    continue;
+                _attachedFiles.Add(file);
+                added = true;
+            }
+            if (!added)
+                return false;
+            RefreshFileList();
+            UpdateAttachmentBar();
+            HideCommandSuggestions();
+            _status.Text = "已附加 " + _attachedFiles.Count + " 个文件；只引用路径，不会修改磁盘文件";
+            _input.Focus();
+            return true;
+        }
+
+        private void RefreshFileList()
+        {
+            _fileList.BeginUpdate();
+            try
+            {
+                _fileList.Items.Clear();
+                foreach (ChatFileAttachment file in _attachedFiles)
+                    _fileList.Items.Add(file);
+            }
+            finally
+            {
+                _fileList.EndUpdate();
+            }
+        }
+
+        private void RemoveSelectedFile()
+        {
+            int index = _fileList.SelectedIndex;
+            if (index < 0 || index >= _attachedFiles.Count)
+            {
+                _status.Text = "请先在文件列表中选择要移除的附件";
+                return;
+            }
+            string name = _attachedFiles[index].Name;
+            _attachedFiles.RemoveAt(index);
+            RefreshFileList();
+            UpdateAttachmentBar();
+            _status.Text = "已从对话移除文件 " + name + "，未删除磁盘文件";
+            _input.Focus();
+        }
+
+        private void ClearAttachedFiles()
+        {
+            _attachedFiles.Clear();
+            RefreshFileList();
+            UpdateAttachmentBar();
+        }
+
+        private void UpdateAttachmentBar()
+        {
+            bool hasImage = _attachedImage != null;
+            bool hasFiles = _attachedFiles.Count > 0;
+            _imagePreviewRowStyle.Height = hasImage ? AttachmentRowHeight : 0;
+            _fileRowStyle.Height = hasFiles ? AttachmentRowHeight : 0;
+            _imageBar.Visible = hasImage || hasFiles;
+            _removeImage.Visible = hasImage;
+            _fileList.Visible = hasFiles;
+            _removeFile.Visible = hasFiles;
             if (_imageRowStyle != null)
-                _imageRowStyle.Height = 0;
+                _imageRowStyle.Height = (hasImage ? 54 : 0) + (hasFiles ? 54 : 0);
             if (_rootLayout != null)
                 _rootLayout.PerformLayout();
         }
@@ -627,8 +791,10 @@ namespace ArcMapAI
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            if (_commandList != null && _commandList.Visible)
-                PositionCommandSuggestions();
+            if (_commandLayoutTimer != null)
+                _commandLayoutTimer.Stop();
+            if (_commandSuggestionsRequested && IsHandleCreated)
+                _commandLayoutTimer.Start();
         }
 
         private void RefreshModels()
@@ -675,7 +841,8 @@ namespace ArcMapAI
         {
             if (e.Control && e.KeyCode == Keys.V && !_input.ReadOnly)
             {
-                if (TryAttachClipboardImage())
+                if (TryAttachClipboardImage() || TryAttachClipboardFiles() ||
+                    TryAttachClipboardPath())
                 {
                     e.SuppressKeyPress = true;
                     e.Handled = true;
@@ -727,11 +894,13 @@ namespace ArcMapAI
         private async Task SendAsync()
         {
             ChatImageAttachment image = _attachedImage;
+            List<ChatFileAttachment> files = new List<ChatFileAttachment>(_attachedFiles);
             string text = _input.Text.Trim();
-            if (String.IsNullOrEmpty(text) && image == null)
+            if (String.IsNullOrEmpty(text) && image == null && files.Count == 0)
                 return;
             if (String.IsNullOrEmpty(text))
-                text = "请查看这张图片并说明图中的内容。";
+                text = image == null ? "请查看附加文件，并按我的要求处理。"
+                    : "请查看这张图片并说明图中的内容。";
             HideCommandSuggestions();
             if (String.IsNullOrEmpty(LlmSettings.Load().GetApiKey()))
             {
@@ -740,14 +909,21 @@ namespace ArcMapAI
             }
             _input.Clear();
             ClearAttachedImage();
-            string display = (image == null ? "" : "[图片 " + image.Width + "×" + image.Height + "]\n") + text;
-            AppendMessage("你", display, Color.FromArgb(24, 87, 164));
+            ClearAttachedFiles();
+            StringBuilder display = new StringBuilder();
+            if (image != null)
+                display.Append("[图片 ").Append(image.Width).Append("×").Append(image.Height).Append("]\n");
+            foreach (ChatFileAttachment file in files)
+                display.Append("[文件 ").Append(file.Name).Append("]\n");
+            display.Append(text);
+            AppendMessage("你", display.ToString(), Color.FromArgb(24, 87, 164));
+            string prompt = ChatFileAttachment.BuildPrompt(text, files);
             SetBusy(true);
             _cancellation = new CancellationTokenSource();
             Progress<string> progress = new Progress<string>(message => _status.Text = message);
             try
             {
-                string answer = await _agent.RunAsync(text, image, progress, _cancellation.Token);
+                string answer = await _agent.RunAsync(prompt, image, progress, _cancellation.Token);
                 AppendMessage("ArcMap AI", answer, Color.FromArgb(35, 46, 62));
                 _status.Text = "完成";
             }
@@ -782,6 +958,7 @@ namespace ArcMapAI
             _send.Enabled = !busy;
             _input.ReadOnly = busy;
             _removeImage.Enabled = !busy;
+            _removeFile.Enabled = !busy;
             if (busy) _status.Text = "正在处理…";
         }
 
@@ -790,6 +967,11 @@ namespace ArcMapAI
             if (disposing)
             {
                 _disposing = true;
+                if (_commandLayoutTimer != null)
+                {
+                    _commandLayoutTimer.Stop();
+                    _commandLayoutTimer.Dispose();
+                }
                 CancellationTokenSource cancellation = _cancellation;
                 _cancellation = null;
                 if (cancellation != null)

@@ -25,7 +25,7 @@ namespace ArcMapAI
             _messages.Add(new Dictionary<string, object>
             {
                 { "role", "system" },
-                { "content", "你是 ArcMap 内的 GIS 助手。需要操作地图时必须调用工具，不得凭空声称完成。先读取地图或图层状态再决策；同名图层使用 path。仅在用户明确要求时才可移除图层，移除图层不等于删除磁盘数据。导出文件不得覆盖。可以使用 set_raster_symbology 修改栅格色带、set_vector_symbology 修改矢量符号、set_graduated_colors 按数值字段分级配色、set_unique_value_colors 按分类字段配色、set_layer_labels 添加标注、compose_map_layout 添加布局标题/图例/比例尺/指北针/来源；这些操作只改当前 MXD 显示，不改源数据。工具失败后如实解释并调整参数，不要伪造结果。用户可能附上截图：先识别界面、地图要素、字段或错误信息再回答；看不清的细节要明确说明，不能臆测。最终用简体中文简洁汇报实际执行结果、选择数量或文件路径。 " + CartographyGuidelines.PromptSummary }
+                { "content", "你是 ArcMap 内的 GIS 助手。需要操作地图时必须调用工具，不得凭空声称完成。先读取地图或图层状态再决策；同名图层使用 path。仅在用户明确要求时才可移除图层，移除图层不等于删除磁盘数据。导出文件不得覆盖。可以使用 list_directory 浏览目录、read_text_file 读取文本、inspect_mxd 不切换文档检查 MXD、open_mxd 在用户要求时打开 MXD；可以使用 copy_file 复制到新路径且不覆盖。delete_file 只移入回收站且不支持目录，必须先向用户明确确认具体路径后才能调用。用户只粘贴文件路径或附加文件时，应先判断意图，必要时使用这些工具。可以使用 set_raster_symbology 修改栅格色带、set_vector_symbology 修改矢量符号、set_graduated_colors 按数值字段分级配色、set_unique_value_colors 按分类字段配色、set_layer_labels 添加标注、compose_map_layout 添加布局标题/图例/比例尺/指北针/来源；这些操作只改当前 MXD 显示，不改源数据。工具失败后如实解释并调整参数，不要伪造结果。用户可能附上截图：先识别界面、地图要素、字段或错误信息再回答；看不清的细节要明确说明，不能臆测。最终用简体中文简洁汇报实际执行结果、选择数量或文件路径。 " + CartographyGuidelines.PromptSummary }
             });
         }
 
@@ -40,8 +40,12 @@ namespace ArcMapAI
                 throw new InvalidOperationException("模型名称不能为空，请打开设置检查。");
 
             _messages.Add(CreateUserMessage(userText, image));
-            for (int round = 0; round < 8; round++)
+            // No artificial tool-round limit. The user can stop at any time; the
+            // HttpClient timeout still applies to each individual API request.
+            long round = 0;
+            while (true)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 progress.Report(round == 0 ? "正在思考…" : "正在根据工具结果继续分析…");
                 Dictionary<string, object> payload = new Dictionary<string, object>
                 {
@@ -112,8 +116,8 @@ namespace ArcMapAI
                         { "content", JsonUtil.Serialize(toolPayload) }
                     });
                 }
+                round++;
             }
-            throw new InvalidOperationException("已达到 8 轮工具调用上限，任务已停止；请缩小任务范围后重试。");
         }
 
         private static Dictionary<string, object> CreateUserMessage(string userText, ChatImageAttachment image)

@@ -28,9 +28,15 @@ namespace ArcMapAI
 
         public object Execute(string tool, IDictionary<string, object> args)
         {
-            IMxDocument document = tool == "get_cartography_guidelines" ? null : RequireDocument();
+            IMxDocument document = FileTools.RunsWithoutDocument(tool) ? null : RequireDocument();
             switch (tool)
             {
+                case "list_directory": return FileTools.ListDirectory(args);
+                case "read_text_file": return FileTools.ReadTextFile(args);
+                case "inspect_mxd": return FileTools.InspectMxd(args);
+                case "open_mxd": return FileTools.OpenMxd(args);
+                case "copy_file": return FileTools.CopyFile(args);
+                case "delete_file": return FileTools.DeleteFile(args);
                 case "get_cartography_guidelines": return CartographyGuidelines.Snapshot();
                 case "get_map_info": return GetMapInfo(document);
                 case "list_layers": return ListLayers(document);

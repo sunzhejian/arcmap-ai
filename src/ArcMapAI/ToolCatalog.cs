@@ -8,6 +8,34 @@ namespace ArcMapAI
         {
             List<Dictionary<string, object>> tools = new List<Dictionary<string, object>>();
             tools.Add(Tool("get_cartography_guidelines", "读取内置通用制图准则：设计原则、配色选择、分级、地图要素、标注、栅格显示和导出检查清单。制作或评审地图前使用。", ObjectSchema(new Dictionary<string, object>(), new string[0])));
+            tools.Add(Tool("list_directory", "列出指定目录中的子目录和文件，用于浏览路径、查找 MXD/数据/文档。仅读取目录，不修改文件。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "path", Parameter("string", "要列出的目录绝对路径") },
+                { "search_pattern", Parameter("string", "文件筛选通配符，默认 *，如 *.mxd 或 *.shp") },
+                { "max_items", Parameter("integer", "返回条目上限 1-1000，默认 200") }
+            }, new[] { "path" })));
+            tools.Add(Tool("read_text_file", "读取文本文件内容，支持 txt/md/csv/json/xml/py/cs/sql/log 等，自动识别 UTF-8/UTF-16/GB18030；二进制 MXD 使用 inspect_mxd。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "path", Parameter("string", "文本文件绝对路径") },
+                { "max_chars", Parameter("integer", "最大返回字符数，默认 20000，范围 100-100000") }
+            }, new[] { "path" })));
+            tools.Add(Tool("inspect_mxd", "不切换当前 ArcMap 文档，只读取指定 MXD 的数据框、图层、类型、可见性和文件元数据。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "path", Parameter("string", "MXD 文件绝对路径") }
+            }, new[] { "path" })));
+            tools.Add(Tool("open_mxd", "在当前 ArcMap 中打开指定 MXD。不会自动保存当前文档；有未保存修改时由 ArcMap 弹出确认。仅用户明确要求打开/切换文档时调用。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "path", Parameter("string", "MXD 文件绝对路径") }
+            }, new[] { "path" })));
+            tools.Add(Tool("copy_file", "复制文件到新路径，等价于复制后粘贴。禁止覆盖已存在的文件，目标目录必须已存在。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "source_path", Parameter("string", "源文件绝对路径") },
+                { "destination_path", Parameter("string", "目标文件绝对路径；必须不存在") }
+            }, new[] { "source_path", "destination_path" })));
+            tools.Add(Tool("delete_file", "把单个文件移入 Windows 回收站，不是永久删除；不支持目录。只有在用户明确要求删除该文件并确认路径后才可调用。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "path", Parameter("string", "要移入回收站的文件绝对路径") }
+            }, new[] { "path" })));
             tools.Add(Tool("get_map_info", "读取当前 MXD、活动视图、坐标系、范围和图层数量。", ObjectSchema(new Dictionary<string, object>(), new string[0])));
             tools.Add(Tool("list_layers", "列出当前地图全部图层（含图层组），返回可用于后续工具的 path、名称、类型和可见性。", ObjectSchema(new Dictionary<string, object>(), new string[0])));
             tools.Add(Tool("get_layer_fields", "读取矢量图层字段名、别名和类型。", ObjectSchema(new Dictionary<string, object> { { "layer", Parameter("string", "图层名称或 list_layers 返回的 path") } }, new[] { "layer" })));

@@ -73,6 +73,46 @@ def get_cartography_guidelines() -> dict[str, Any]:
 
 
 @mcp.tool()
+def list_directory(path: str, search_pattern: str = "*", max_items: int = 200) -> dict[str, Any]:
+    """列出目录中的子目录和文件，用于浏览路径、查找 MXD/数据/文档；仅读取，不修改文件。"""
+    if not 1 <= max_items <= 1000:
+        raise ValueError("max_items 必须在 1-1000 之间")
+    return _execute("list_directory", {"path": path, "search_pattern": search_pattern, "max_items": max_items})
+
+
+@mcp.tool()
+def read_text_file(path: str, max_chars: int = 20000) -> dict[str, Any]:
+    """读取文本文件，支持 txt/md/csv/json/xml/py/cs/sql/log 等；MXD 用 inspect_mxd。"""
+    if not 100 <= max_chars <= 100000:
+        raise ValueError("max_chars 必须在 100-100000 之间")
+    return _execute("read_text_file", {"path": path, "max_chars": max_chars})
+
+
+@mcp.tool()
+def inspect_mxd(path: str) -> dict[str, Any]:
+    """不切换当前 ArcMap 文档，读取指定 MXD 的数据框、图层、类型、可见性和文件元数据。"""
+    return _execute("inspect_mxd", {"path": path})
+
+
+@mcp.tool()
+def open_mxd(path: str) -> dict[str, Any]:
+    """在当前 ArcMap 中打开指定 MXD；不自动保存当前文档，仅用户明确要求时调用。"""
+    return _execute("open_mxd", {"path": path})
+
+
+@mcp.tool()
+def copy_file(source_path: str, destination_path: str) -> dict[str, Any]:
+    """复制文件到新路径，禁止覆盖已有文件，目标目录必须已存在。"""
+    return _execute("copy_file", {"source_path": source_path, "destination_path": destination_path})
+
+
+@mcp.tool()
+def delete_file(path: str) -> dict[str, Any]:
+    """把单个文件移入 Windows 回收站，不是永久删除；必须先获得用户对具体路径的明确确认。"""
+    return _execute("delete_file", {"path": path})
+
+
+@mcp.tool()
 def get_map_info() -> dict[str, Any]:
     """读取当前 ArcMap 文档、活动视图、坐标系、范围和图层数量。操作地图前优先调用。"""
     return _execute("get_map_info")
