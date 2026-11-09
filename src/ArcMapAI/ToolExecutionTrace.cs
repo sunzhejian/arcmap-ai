@@ -21,6 +21,7 @@ namespace ArcMapAI
     internal static class ToolExecutionTrace
     {
         internal const int MaximumPreviewLength = 300;
+        internal const int MaximumCompactLineLength = 600;
 
         public static ToolExecutionTraceEntry Create(string tool, string argumentsJson,
             Dictionary<string, object> payload)
@@ -69,6 +70,25 @@ namespace ArcMapAI
         public static string FormatExternal(ToolExecutionTraceEntry entry)
         {
             return Format(entry.Index > 0 ? entry.Index : 1, entry);
+        }
+
+        // One compact, single-line row for the collapsible tool trace panel.
+        // The panel uses a non-wrapping TextBox with scrollbars, so long SQL
+        // and JSON previews do not expand into dozens of visual lines.
+        public static string FormatCompactLine(int index, ToolExecutionTraceEntry entry)
+        {
+            string source = String.IsNullOrEmpty(entry.Source) ? "Agent" : entry.Source;
+            string role = String.Equals(source, "MCP", StringComparison.Ordinal)
+                ? "外部工具执行记录" : "工具执行记录";
+            string timing = entry.ElapsedMs > 0
+                ? " · " + entry.ElapsedMs.ToString("0.0", CultureInfo.InvariantCulture) + " ms"
+                : "";
+            string args = Limit(entry.ArgumentsJson, 220);
+            string summary = Limit(entry.Summary, 180);
+            return Limit(role + " #" + index.ToString(CultureInfo.InvariantCulture) +
+                " · " + entry.Status + " · " + source + timing + " | " +
+                entry.Tool + " " + args + " → " + summary,
+                MaximumCompactLineLength);
         }
 
         public static string CompactArguments(string json)

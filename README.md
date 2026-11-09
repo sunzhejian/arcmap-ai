@@ -15,6 +15,7 @@
 - **地图渲染与标注**：支持为栅格设置内置或自定义色带、拉伸方式和波段，为矢量图层设置填充、描边、线宽、点大小和透明度，并按字段开启标注。还支持数值字段的等间距/分位数分级配色，以及分类字段的唯一值配色。更改只作用于当前 MXD 显示，不改源数据。
 - **布局整饰**：可向当前 PageLayout 添加标题、图例、比例尺、指北针和数据来源，并切换到布局视图；重跑会替换同名 ArcMapAI 元素，不会删除其他版面内容。
 - **高保真复刻**：参考 MXD 只读提取原生符号、标注类、过滤条件和布局元素；按参考原值写入当前文档后，用同一套读取逻辑回读逐项核验。Agent 面板显示命令序号、工具名、关键参数及 done / failed / blocked 结果，外部 MCP/本地桥命令也会实时显示在面板中，外部脚本可保存完整命令轨迹。
+- **可折叠工具轨迹**：Agent 与外部 MCP 记录统一进入会话区底部的独立组件；默认收起为一行并汇总总数与状态，点击展开为固定高度的详情区，可用滚轮和水平/垂直滚动条查看。长参数压缩为单行，不再作为普通消息撑高会话；新对话会清空当前轨迹。
 - **运行性能与可观测性**：参考快照按文件签名缓存；连续图层写入可延迟刷新到最后一轮；工具耗时与失败率在内存滚动统计并可从 `/health` 读取。逐条磁盘日志仅保留慢调用/失败调用，减少 UI 线程 I/O。
 - **指令集与自适应排序**：输入 `/ai` 时，GIS 指令会在输入框上方直接展开；支持继续输入筛选、↑↓ 选择、Enter/Tab 填入，也可以直接用鼠标点击，`Ctrl+/` 可随时打开。会选择过的快捷指令累计使用次数，默认按高频优先排序；可切换为 A–Z 首字母排序。选中指令只会填入输入框，不会自动调用模型。
 - **内置制图准则**：组合 Esri 五项制图设计原则、ColorBrewer 配色规则和 USGS US Topo 地图要素规范。AI 默认按“有序数据用顺序色带、发散数据用发散色带、分类数据用定性色带、分级优先 3–7 级、主题优先于底图、成图检查标题/图例/比例尺/来源/坐标系”执行，并可通过 `get_cartography_guidelines` 获取完整检查表。
@@ -132,8 +133,11 @@ python install.py rollback
   mcp\.venv\Scripts\python.exe mcp\performance_test.py --label perf --defer-refresh --layout-repeats 3
   mcp\.venv\Scripts\python.exe mcp\replicate_sh_result.py --apply
   python tools\make_performance_report.py
+  mcp\.venv\Scripts\python.exe mcp\trigger_tool_trace.py
+  mcp\.venv\Scripts\python.exe tools\check_tool_trace_panel.py
+  mcp\.venv\Scripts\python.exe tools\check_external_trace_ui.py
   ```
-  性能脚本只改当前内存文档；关闭 ArcMap 时选择“不保存”即可保持磁盘 MXD 不变。
+  性能脚本只改当前内存文档；关闭 ArcMap 时选择“不保存”即可保持磁盘 MXD 不变。UI 验收会输出折叠/展开截图及滚轮位置变化到 `dist/v0144-tooltrace-*`。
 
 ## 配置模型
 

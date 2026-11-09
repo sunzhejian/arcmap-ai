@@ -12,6 +12,7 @@ namespace ArcMapAI
     internal sealed class AiChatControl : UserControl
     {
         private readonly RichTextBox _history = new RichTextBox();
+        private readonly ToolTracePanel _toolTracePanel = new ToolTracePanel();
         private readonly TextBox _input = new TextBox();
         private readonly Button _send = new Button();
         private readonly Label _status = new Label();
@@ -74,6 +75,7 @@ namespace ArcMapAI
         {
             List<ChatMemoryTurn> turns = _memory.Turns;
             _agent.RestoreHistory(_memory.ForModel());
+            _toolTracePanel.Clear();
             _history.Clear();
             if (turns.Count == 0)
             {
@@ -103,6 +105,7 @@ namespace ArcMapAI
             _agent.Reset();
             ClearAttachedImage();
             ClearAttachedFiles();
+            _toolTracePanel.Clear();
             _history.Clear();
             AppendMessage("ArcMap AI", "新对话已开始。旧会话已保留，可从“历史”重新打开。", Color.Gray);
             _status.Text = "新会话 · 输入 /ai 选择 GIS 指令";
@@ -360,13 +363,24 @@ namespace ArcMapAI
             UpdateSortModeButton();
             root.Controls.Add(commandBar, 0, 2);
 
+            Panel historyHost = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Color.White,
+                Padding = new Padding(0)
+            };
             _history.Dock = DockStyle.Fill;
             _history.ReadOnly = true;
             _history.BorderStyle = BorderStyle.None;
             _history.BackColor = Color.White;
             _history.DetectUrls = true;
             _history.Margin = new Padding(8);
-            root.Controls.Add(_history, 0, 3);
+            historyHost.Controls.Add(_history);
+            // Tool records stay in their own collapsible, independently
+            // scrollable strip instead of becoming tall RichTextBox messages.
+            _toolTracePanel.Dock = DockStyle.Bottom;
+            historyHost.Controls.Add(_toolTracePanel);
+            root.Controls.Add(historyHost, 0, 3);
 
             _imageBar.Dock = DockStyle.Fill;
             _imageBar.BackColor = Color.White;
@@ -1135,9 +1149,7 @@ namespace ArcMapAI
                     delegate(ToolExecutionTraceEntry entry)
                     {
                         commandIndex++;
-                        AppendMessage("工具执行记录", ToolExecutionTrace.Format(commandIndex, entry),
-                            entry.Status == "done" ? Color.FromArgb(37, 105, 77) :
-                            entry.Status == "blocked" ? Color.DimGray : Color.FromArgb(180, 45, 45));
+                        _toolTracePanel.Add(commandIndex, entry);
                     });
                 AppendMessage("ArcMap AI", answer, Color.FromArgb(35, 46, 62));
                 bool saved = await Task.Run(() =>
@@ -1225,9 +1237,7 @@ namespace ArcMapAI
                 catch { }
                 return;
             }
-            AppendMessage("外部工具执行记录", ToolExecutionTrace.FormatExternal(entry),
-                entry.Status == "done" ? Color.FromArgb(37, 105, 77) :
-                entry.Status == "blocked" ? Color.DimGray : Color.FromArgb(180, 45, 45));
+            _toolTracePanel.AddExternal(entry);
         }
 
         private void AppendMessage(string role, string text, Color color)

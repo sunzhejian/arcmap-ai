@@ -50,7 +50,10 @@ def main() -> None:
         if handle in found:
             return
         class_name = win32gui.GetClassName(handle)
-        if "RichEdit" not in class_name or not win32gui.IsWindowVisible(handle):
+        visible = bool(win32gui.IsWindowVisible(handle))
+        is_history = "RichEdit" in class_name and visible
+        is_details = ("WindowsForms10.EDIT" in class_name or class_name == "Edit")
+        if not (is_history or is_details):
             return
         try:
             text = read_text(handle)
@@ -84,8 +87,18 @@ def main() -> None:
             "tail": tail if count == 0 else "[omitted]",
         }, ensure_ascii=False))
     total = sum(int(item[1]) for item in found.values())
-    print(json.dumps({"panel_external_trace_records": total, "ok": total > 0}, ensure_ascii=False))
-    raise SystemExit(0 if total > 0 else 1)
+    history_total = sum(int(item[1]) for item in found.values()
+                        if "RichEdit" in item[0])
+    details_total = sum(int(item[1]) for item in found.values()
+                        if "EDIT" in item[0].upper())
+    ok = details_total > 0 and history_total == 0
+    print(json.dumps({
+        "panel_external_trace_records": total,
+        "collapsible_details_records": details_total,
+        "conversation_history_records": history_total,
+        "ok": ok,
+    }, ensure_ascii=False))
+    raise SystemExit(0 if ok else 1)
 
 
 if __name__ == "__main__":

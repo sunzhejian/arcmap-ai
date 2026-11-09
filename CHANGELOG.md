@@ -2,6 +2,26 @@
 
 本项目的所有重要变更记录在此。版本号遵循语义化版本，Git 标签使用 `v` 前缀。
 
+## [0.14.4] - 2026-11-09
+
+### Added
+
+- 新增独立 `ToolTracePanel`：工具执行记录默认收起为一行，标题实时汇总总数、done 和 failed/blocked；点击标题展开为固定 190 px 的详情区，再点击收起为 30 px，不再用长参数消息撑高会话区。
+- Agent 与外部 MCP/本地桥记录统一进入该组件；每条记录压缩为单行，保留命令序号、来源、状态、工具名、关键参数、真实耗时和结果摘要。详情最多保留最近 500 行，新对话或恢复会话时清空当前轨迹。
+- 新增 `mcp/trigger_tool_trace.py` 与 `tools/check_tool_trace_panel.py`，用真实只读工具调用和 Win32/UI Automation 验收折叠、展开、截图、滚动条及滚轮位置变化；`tools/check_external_trace_ui.py` 同步断言会话 RichEdit 中不再出现外部工具长消息。
+
+### Fixed
+
+- ArcMap 宿主消息循环下，原生多行 EDIT 控件对滚轮消息的默认响应不稳定；详情控件现显式把 `WM_MOUSEWHEEL` 转为逐行垂直滚动，同时保留水平/垂直滚动条和长行不折行显示。
+
+### Verification
+
+- v0.14.4 已安装并运行，`/health` 返回 `plugin_version=0.14.4`、`tool_count=30`；12 次真实只读 MCP 调用全部 done、0 failed。
+- 实机验证收起/展开状态与详情可见性同步切换，双滚动条存在；从顶部发送向下滚轮输入后位置 `0 → 3`。外部轨迹位于折叠详情区，会话 RichEdit 外部轨迹计数为 0。
+- 核心断言 407 项、MCP 30 工具发现、模拟桥 9 次调用、安装器 6 项测试通过。
+- 最终安装包 SHA256 `f42beae54f8ef848e7844c7e4837eb7d6ae960d824b0c3d6e62f8d5b5f07e0cf`。
+- 证据：`dist/v0144-tooltrace-ui-check.json`、`dist/v0144-tooltrace-collapsed.png`、`dist/v0144-tooltrace-expanded.png`、`dist/v0144-panel-trace-check.txt`。
+
 ## [0.14.3] - 2026-11-09
 
 ### Performance

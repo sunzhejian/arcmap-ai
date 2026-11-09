@@ -763,6 +763,20 @@ namespace CoreTests
                 "参数预览必须受长度上限约束");
             Assert(ToolExecutionTrace.CompactArguments("not-json") == "<参数 JSON 无效>",
                 "无效参数 JSON 必须如实报告");
+
+            ToolExecutionTraceEntry external = ToolExecutionTrace.Create(
+                "get_map_info", "{}", success);
+            external.Source = "MCP";
+            external.Index = 12;
+            external.ElapsedMs = 12.5;
+            string compactLine = ToolExecutionTrace.FormatCompactLine(12, external);
+            Assert(compactLine.Contains("外部工具执行记录 #12") &&
+                compactLine.Contains("done") && compactLine.Contains("get_map_info") &&
+                compactLine.Contains("12.5 ms"),
+                "折叠面板单行记录应包含角色、序号、状态、工具与耗时");
+            Assert(!compactLine.Contains("\n") && !compactLine.Contains("\r") &&
+                compactLine.Length <= ToolExecutionTrace.MaximumCompactLineLength,
+                "折叠面板记录必须是受长度上限约束的单行文本");
             Pass();
         }
 

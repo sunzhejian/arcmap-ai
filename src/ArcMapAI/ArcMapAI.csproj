@@ -93,6 +93,7 @@
     <Compile Include="ExportGeometry.cs" />
     <Compile Include="ToolCallGuard.cs" />
     <Compile Include="ToolExecutionTrace.cs" />
+    <Compile Include="ToolTracePanel.cs" />
     <Compile Include="ToolExecutionMonitor.cs" />
     <Compile Include="ToolPerformanceStats.cs" />
     <Compile Include="ReferenceSnapshotCache.cs" />
