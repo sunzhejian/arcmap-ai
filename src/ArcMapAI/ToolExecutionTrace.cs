@@ -1,0 +1,132 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+
+namespace ArcMapAI
+{
+    // Pure trace formatting shared by the Agent UI and tests. It describes only
+    // calls which reached the executor or were explicitly rejected by a guard.
+    internal sealed class ToolExecutionTraceEntry
+    {
+        public string Tool { get; set; }
+        public string ArgumentsJson { get; set; }
+        public string Status { get; set; }
+        public string Summary { get; set; }
+    }
+
+    internal static class ToolExecutionTrace
+    {
+        internal const int MaximumPreviewLength = 300;
+
+        public static ToolExecutionTraceEntry Create(string tool, string argumentsJson,
+            Dictionary<string, object> payload)
+        {
+            bool ok = payload != null && payload.ContainsKey("ok") &&
+                Convert.ToBoolean(payload["ok"], CultureInfo.InvariantCulture);
+            string summary = "工具已执行";
+            string status = ok ? "done" : "failed";
+            if (payload != null && payload.ContainsKey("blocked_repetition") &&
+                Convert.ToBoolean(payload["blocked_repetition"], CultureInfo.InvariantCulture))
+            {
+                status = "blocked";
+                summary = "重复调用已拦截，本次未执行";
+            }
+            else if (payload != null && JsonUtil.String(payload, "error", "").Length > 0)
+            {
+                summary = JsonUtil.String(payload, "error", "执行失败");
+            }
+            else if (ok)
+            {
+                Dictionary<string, object> result = JsonUtil.Child(payload, "result");
+                summary = ResultSummary(result);
+            }
+            return new ToolExecutionTraceEntry
+            {
+                Tool = tool ?? "",
+                ArgumentsJson = CompactArguments(argumentsJson),
+                Status = status,
+                Summary = Limit(summary, MaximumPreviewLength)
+            };
+        }
+
+        public static string Format(int index, ToolExecutionTraceEntry entry)
+        {
+            return "命令 #" + index.ToString(CultureInfo.InvariantCulture) + " · " +
+                entry.Status + "\n" + entry.Tool + " " + entry.ArgumentsJson +
+                "\n→ " + entry.Summary;
+        }
+
+        public static string CompactArguments(string json)
+        {
+            try
+            {
+                Dictionary<string, object> args = JsonUtil.Object(json ?? "{}");
+                if (args == null || args.Count == 0)
+                    return "{}";
+                Dictionary<string, object> preview = new Dictionary<string, object>();
+                foreach (KeyValuePair<string, object> pair in args)
+                {
+                    if (pair.Key == "layer_style")
+                    {
+                        Dictionary<string, object> style = JsonUtil.AsObject(pair.Value);
+                        preview[pair.Key] = new Dictionary<string, object>
+                        {
+                            { "name", style == null ? "" : JsonUtil.String(style, "name", "") },
+                            { "note", "完整参考图层样式已原样传入；此处省略长载荷" }
+                        };
+                    }
+                    else if (pair.Key == "layout_style")
+                    {
+                        Dictionary<string, object> style = JsonUtil.AsObject(pair.Value);
+                        preview[pair.Key] = new Dictionary<string, object>
+                        {
+                            { "layout_element_count", style == null ? 0 : JsonUtil.List(style, "layout_elements").Count },
+                            { "note", "完整参考布局已原样传入；此处省略长载荷" }
+                        };
+                    }
+                    else if (pair.Key == "native_payload" ||
+                        pair.Key == "native_surround_payload")
+                    {
+                        preview[pair.Key] = "原生样式载荷已原样传入；此处省略 Base64";
+                    }
+                    else
+                        preview[pair.Key] = pair.Value;
+                }
+                return Limit(JsonUtil.Serialize(preview), MaximumPreviewLength);
+            }
+            catch
+            {
+                return Limit("<参数 JSON 无效>", MaximumPreviewLength);
+            }
+        }
+
+        private static string ResultSummary(Dictionary<string, object> result)
+        {
+            if (result == null)
+                return "执行完成";
+            List<string> values = new List<string>();
+            foreach (string key in new[] { "layer", "applied", "failed", "unsupported",
+                "verified", "layout_element_count", "document", "checklist_count",
+                "output_path", "selected_features" })
+            {
+                object value;
+                if (result.TryGetValue(key, out value) && value != null &&
+                    !(value is System.Collections.IList))
+                    values.Add(key + "=" + Convert.ToString(value, CultureInfo.InvariantCulture));
+            }
+            if (values.Count > 0)
+                return String.Join("；", values.ToArray());
+            List<object> items = JsonUtil.List(result, "items");
+            if (items.Count > 0)
+                return "逐项结果 " + items.Count + " 项";
+            return "执行完成并返回真实结果";
+        }
+
+        internal static string Limit(string value, int length)
+        {
+            string text = (value ?? "").Replace("\r", " ").Replace("\n", " ");
+            return text.Length <= length ? text : text.Substring(0, length - 1) + "…";
+        }
+    }
+}

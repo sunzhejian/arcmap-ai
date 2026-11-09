@@ -3,6 +3,8 @@ src/ArcMapAI/bin/
 src/ArcMapAI/obj/
 tests/CoreTests/bin/
 tests/CoreTests/obj/
+tools/**/bin/
+tools/**/obj/
 dist/
 *.esriAddIn
 *.suo

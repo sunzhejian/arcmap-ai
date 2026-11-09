@@ -92,11 +92,15 @@
     <Compile Include="CartographyGuidelines.cs" />
     <Compile Include="ExportGeometry.cs" />
     <Compile Include="ToolCallGuard.cs" />
+    <Compile Include="ToolExecutionTrace.cs" />
+    <Compile Include="ArcObjectPayload.cs" />
     <Compile Include="ReferenceStyleModel.cs" />
     <Compile Include="ReferenceStyleChecklist.cs" />
     <Compile Include="MxdStyleReader.cs" />
     <Compile Include="ReferenceStyleApplyPlan.cs" />
+    <Compile Include="ReferenceLayoutApplyPlan.cs" />
     <Compile Include="MapToolExecutor.ReferenceStyle.cs" />
+    <Compile Include="MapToolExecutor.ReferenceLayout.cs" />
     <Compile Include="CartographyMath.cs" />
     <Compile Include="ToolCatalog.cs" />
     <Compile Include="MapToolExecutor.cs" />

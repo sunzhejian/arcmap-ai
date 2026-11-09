@@ -188,6 +188,9 @@ namespace ArcMapAI
         public string Label { get; set; }
         public double BreakValue { get; set; }
         public bool HasBreakValue { get; set; }
+        public string NativeClassId { get; set; }
+        public string NativePayload { get; set; }
+        public string NativeError { get; set; }
 
         public ReferenceSymbolStyle()
         {
@@ -218,6 +221,13 @@ namespace ArcMapAI
             }
             if (HasBreakValue)
                 result["break_value"] = ReferenceStyleSnapshot.Round(BreakValue);
+            if (!String.IsNullOrEmpty(NativeClassId) && !String.IsNullOrEmpty(NativePayload))
+            {
+                result["native_class_id"] = NativeClassId;
+                result["native_payload"] = NativePayload;
+            }
+            if (!String.IsNullOrEmpty(NativeError))
+                result["native_error"] = NativeError;
             return result;
         }
     }
@@ -231,6 +241,9 @@ namespace ArcMapAI
         public double FontSize { get; set; }
         public string Color { get; set; }
         public string WhereClause { get; set; }
+        public string NativeClassId { get; set; }
+        public string NativePayload { get; set; }
+        public string NativeError { get; set; }
 
         public ReferenceLabelStyle()
         {
@@ -243,7 +256,7 @@ namespace ArcMapAI
 
         public Dictionary<string, object> ToDictionary()
         {
-            return new Dictionary<string, object>
+            Dictionary<string, object> result = new Dictionary<string, object>
             {
                 { "enabled", Enabled },
                 { "class_name", ClassName ?? "" },
@@ -253,6 +266,14 @@ namespace ArcMapAI
                 { "color", Color ?? "" },
                 { "where_clause", WhereClause ?? "" }
             };
+            if (!String.IsNullOrEmpty(NativeClassId) && !String.IsNullOrEmpty(NativePayload))
+            {
+                result["native_class_id"] = NativeClassId;
+                result["native_payload"] = NativePayload;
+            }
+            if (!String.IsNullOrEmpty(NativeError))
+                result["native_error"] = NativeError;
+            return result;
         }
     }
 
@@ -260,6 +281,7 @@ namespace ArcMapAI
     {
         public string Name { get; set; }
         public string ElementType { get; set; }
+        public string GeometryKind { get; set; }
         public double XMin { get; set; }
         public double YMin { get; set; }
         public double XMax { get; set; }
@@ -271,14 +293,24 @@ namespace ArcMapAI
         public double MapScale { get; set; }
         public bool HasMapScale { get; set; }
         public string MapName { get; set; }
+        public string MapSurroundName { get; set; }
+        public bool MapFrameAssociated { get; set; }
+        public string NativeClassId { get; set; }
+        public string NativePayload { get; set; }
+        public string NativeError { get; set; }
+        public string NativeSurroundClassId { get; set; }
+        public string NativeSurroundPayload { get; set; }
+        public string NativeSurroundError { get; set; }
 
         public ReferenceLayoutElementStyle()
         {
             Name = "";
             ElementType = "";
+            GeometryKind = "";
             Text = "";
             Color = "";
             MapName = "";
+            MapSurroundName = "";
         }
 
         public Dictionary<string, object> ToDictionary()
@@ -287,10 +319,13 @@ namespace ArcMapAI
             {
                 { "name", Name ?? "" },
                 { "element_type", ElementType ?? "" },
+                { "geometry_kind", GeometryKind ?? "" },
                 { "text", Text ?? "" },
                 { "font_size", ReferenceStyleSnapshot.Round(FontSize) },
                 { "color", Color ?? "" },
-                { "map_name", MapName ?? "" }
+                { "map_name", MapName ?? "" },
+                { "map_surround_name", MapSurroundName ?? "" },
+                { "map_frame_associated", MapFrameAssociated }
             };
             if (HasBounds)
             {
@@ -304,6 +339,35 @@ namespace ArcMapAI
             }
             if (HasMapScale)
                 result["map_scale"] = ReferenceStyleSnapshot.Round(MapScale);
+            if (!String.IsNullOrEmpty(NativeClassId) && !String.IsNullOrEmpty(NativePayload))
+            {
+                result["native_class_id"] = NativeClassId;
+                result["native_payload"] = NativePayload;
+            }
+            if (!String.IsNullOrEmpty(NativeSurroundClassId) &&
+                !String.IsNullOrEmpty(NativeSurroundPayload))
+            {
+                result["native_surround_class_id"] = NativeSurroundClassId;
+                result["native_surround_payload"] = NativeSurroundPayload;
+            }
+            if (!String.IsNullOrEmpty(NativeError))
+                result["native_error"] = NativeError;
+            if (!String.IsNullOrEmpty(NativeSurroundError))
+                result["native_surround_error"] = NativeSurroundError;
+            return result;
+        }
+
+        // Verification output must expose whether a native style exists without
+        // returning megabytes of Base64. Payload bytes themselves are never a
+        // human-readable proof of visual equality.
+        public Dictionary<string, object> ToVerificationDictionary()
+        {
+            Dictionary<string, object> result = ToDictionary();
+            result.Remove("native_payload");
+            result.Remove("native_surround_payload");
+            result["native_payload_present"] = !String.IsNullOrEmpty(NativePayload);
+            result["native_surround_payload_present"] =
+                !String.IsNullOrEmpty(NativeSurroundPayload);
             return result;
         }
     }

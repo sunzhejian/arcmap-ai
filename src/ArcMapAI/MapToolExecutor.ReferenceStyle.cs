@@ -101,7 +101,8 @@ namespace ArcMapAI
                                 ReferenceStyleSymbolPlan symbol = symbolIndex < plan.Symbols.Count
                                     ? plan.Symbols[symbolIndex] : null;
                                 MarkApplied(step,
-                                    symbol == null ? "" : "color=" + symbol.Color,
+                                    symbol == null ? "" : "color=" + symbol.Color +
+                                        (String.IsNullOrEmpty(symbol.NativePayload) ? "" : "；native_payload"),
                                     "");
                             }
                             symbolIndex++;
@@ -177,7 +178,8 @@ namespace ArcMapAI
             List<ReferenceStyleSymbolPlan> usable = new List<ReferenceStyleSymbolPlan>();
             foreach (ReferenceStyleSymbolPlan symbol in plan.Symbols)
             {
-                if (!String.IsNullOrEmpty(symbol.Color))
+                if (!String.IsNullOrEmpty(symbol.Color) ||
+                    !String.IsNullOrEmpty(symbol.NativePayload))
                     usable.Add(symbol);
             }
 
@@ -283,6 +285,39 @@ namespace ArcMapAI
         private static ISymbol CreateReferenceSymbol(esriGeometryType shapeType,
             ReferenceStyleSymbolPlan plan, out string detail)
         {
+            if (!String.IsNullOrEmpty(plan.NativePayload))
+            {
+                try
+                {
+                    object loaded = ArcObjectPayload.Read(plan.NativeClassId, plan.NativePayload);
+                    if (shapeType == esriGeometryType.esriGeometryPoint ||
+                        shapeType == esriGeometryType.esriGeometryMultipoint)
+                    {
+                        if (!(loaded is IMarkerSymbol))
+                            throw new ArgumentException("参考点符号载荷与目标几何类型不匹配。");
+                    }
+                    else if (shapeType == esriGeometryType.esriGeometryPolyline)
+                    {
+                        if (!(loaded is ILineSymbol))
+                            throw new ArgumentException("参考线符号载荷与目标几何类型不匹配。");
+                    }
+                    else if (shapeType == esriGeometryType.esriGeometryPolygon)
+                    {
+                        if (!(loaded is IFillSymbol))
+                            throw new ArgumentException("参考面符号载荷与目标几何类型不匹配。");
+                    }
+                    ISymbol native = loaded as ISymbol;
+                    if (native == null)
+                        throw new ArgumentException("载荷未恢复为 ArcObjects ISymbol。");
+                    detail = "native_symbol=" + ArcObjectPayload.SymbolFamily(native);
+                    return native;
+                }
+                catch (Exception ex)
+                {
+                    throw new ArgumentException("原生参考符号恢复失败；未替换为近似符号。" +
+                        ex.GetBaseException().Message, ex);
+                }
+            }
             IColor primary = ParseColor(String.IsNullOrEmpty(plan.Color) ? "#4E79A7" : plan.Color);
             double lineWidth = Clamp(plan.HasOutlineWidth ? plan.OutlineWidth : 0.4, 0.1, 20.0);
             double size = Clamp(plan.HasSize ? plan.Size : 1.0, 0.1, 50.0);
@@ -379,7 +414,34 @@ namespace ArcMapAI
                 color = "#333333";
 
             IAnnotateLayerPropertiesCollection annotations = geoLayer.AnnotationProperties;
-            annotations.Clear();
+            if (!String.IsNullOrEmpty(label.NativePayload))
+            {
+                object loaded = ArcObjectPayload.Read(label.NativeClassId, label.NativePayload);
+                IAnnotateLayerProperties nativeProperties = loaded as IAnnotateLayerProperties;
+                ILabelEngineLayerProperties nativeEngine = loaded as ILabelEngineLayerProperties;
+                if (nativeProperties == null || nativeEngine == null)
+                    throw new ArgumentException("参考标注载荷未恢复为标准标注引擎属性。");
+                nativeProperties.WhereClause = label.WhereClause ?? "";
+                nativeProperties.Class = String.IsNullOrEmpty(label.ClassName)
+                    ? "Default" : label.ClassName;
+                nativeProperties.FeatureLayer = featureLayer;
+                if (nativeProperties.WhereClause.Length > 0)
+                {
+                    IQueryFilter nativeValidation = new QueryFilterClass();
+                    nativeValidation.WhereClause = nativeProperties.WhereClause;
+                    featureLayer.FeatureClass.FeatureCount(nativeValidation);
+                }
+                nativeProperties.DisplayAnnotation = label.Enabled;
+                // Clear only after the native object and its SQL filter have
+                // been validated; a failed load must not erase existing labels.
+                annotations.Clear();
+                annotations.Add(nativeProperties);
+                geoLayer.DisplayAnnotation = label.Enabled;
+                return "native_label；field=" + label.Field + "；font_size=" +
+                    nativeEngine.Symbol.Size.ToString(CultureInfo.InvariantCulture) +
+                    "；where_clause=" + nativeProperties.WhereClause +
+                    "；labels_visible=" + label.Enabled;
+            }
             ILabelEngineLayerProperties engine = new LabelEngineLayerPropertiesClass();
             engine.Expression = "[" + fieldName + "]";
             ITextSymbol textSymbol = new TextSymbolClass();
@@ -387,15 +449,23 @@ namespace ArcMapAI
             textSymbol.Color = ParseColor(color);
             engine.Symbol = textSymbol;
             IAnnotateLayerProperties properties = (IAnnotateLayerProperties)engine;
-            // Never inherit a stale SQL label-class filter.
-            properties.WhereClause = "";
+            // Restore the reference filter, never a residual filter on the current layer.
+            properties.WhereClause = label.WhereClause ?? "";
+            if (properties.WhereClause.Length > 0)
+            {
+                IQueryFilter validation = new QueryFilterClass();
+                validation.WhereClause = properties.WhereClause;
+                featureLayer.FeatureClass.FeatureCount(validation);
+            }
+            properties.Class = String.IsNullOrEmpty(label.ClassName) ? "Default" : label.ClassName;
+            annotations.Clear();
             annotations.Add(properties);
             geoLayer.DisplayAnnotation = label.Enabled;
             if (colorFallback)
                 step.Reason = "参考标注颜色为空，已使用插件默认色 #333333；该颜色非高保真。";
             return "field=" + fieldName + "；font_size=" +
                 label.FontSize.ToString(CultureInfo.InvariantCulture) + "；color=" + color +
-                "；where_clause=；labels_visible=" + label.Enabled;
+                "；where_clause=" + properties.WhereClause + "；labels_visible=" + label.Enabled;
         }
     }
 }

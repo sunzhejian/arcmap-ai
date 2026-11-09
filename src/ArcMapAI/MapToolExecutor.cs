@@ -48,6 +48,7 @@ namespace ArcMapAI
 
         public object Execute(string tool, IDictionary<string, object> args)
         {
+            AppLog.Info("tool-call", tool);
             IMxDocument document = FileTools.RunsWithoutDocument(tool) ? null : RequireDocument();
             switch (tool)
             {
@@ -56,6 +57,8 @@ namespace ArcMapAI
                 case "inspect_mxd": return FileTools.InspectMxd(args);
                 case "inspect_mxd_style": return MxdStyleReader.InspectMxdStyle(args);
                 case "apply_reference_layer_style": return ApplyReferenceLayerStyle(document, args);
+                case "apply_reference_layout": return ApplyReferenceLayout(document, args);
+                case "get_layout_style": return GetLayoutStyle(document);
                 case "open_mxd": return FileTools.OpenMxd(args);
                 case "copy_file": return FileTools.CopyFile(args);
                 case "delete_file": return FileTools.DeleteFile(args);

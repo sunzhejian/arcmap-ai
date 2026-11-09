@@ -1128,7 +1128,15 @@ namespace ArcMapAI
             Progress<string> progress = new Progress<string>(message => _status.Text = message);
             try
             {
-                string answer = await _agent.RunAsync(prompt, image, progress, _cancellation.Token);
+                int commandIndex = 0;
+                string answer = await _agent.RunAsync(prompt, image, progress, _cancellation.Token,
+                    delegate(ToolExecutionTraceEntry entry)
+                    {
+                        commandIndex++;
+                        AppendMessage("工具执行记录", ToolExecutionTrace.Format(commandIndex, entry),
+                            entry.Status == "done" ? Color.FromArgb(37, 105, 77) :
+                            entry.Status == "blocked" ? Color.DimGray : Color.FromArgb(180, 45, 45));
+                    });
                 AppendMessage("ArcMap AI", answer, Color.FromArgb(35, 46, 62));
                 bool saved = await Task.Run(() =>
                     _memory.AppendExchange(display.ToString(), answer));

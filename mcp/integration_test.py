@@ -116,6 +116,17 @@ async def _exercise_mcp(server_path: pathlib.Path, environment: dict[str, str]) 
             assert export.isError, _blob(export)
             assert "已存在" in _blob(export), _blob(export)
 
+            layout = await session.call_tool("get_layout_style", {})
+            assert not layout.isError, _blob(layout)
+            assert "get_layout_style" in _blob(layout), _blob(layout)
+
+            reference_layout = await session.call_tool("apply_reference_layout", {
+                "reference_path": r"C:\ref\layout.mxd",
+                "switch_to_layout": True,
+            })
+            assert not reference_layout.isError, _blob(reference_layout)
+            assert "apply_reference_layout" in _blob(reference_layout), _blob(reference_layout)
+
 
 def main() -> None:
     MockBridgeHandler.token = uuid.uuid4().hex
@@ -161,6 +172,10 @@ def main() -> None:
         assert MockBridgeHandler.calls[4]["arguments"]["field"] == "AREA"
         assert MockBridgeHandler.calls[5]["tool"] == "set_unique_value_colors"
         assert MockBridgeHandler.calls[6]["tool"] == "export_map"
+        assert MockBridgeHandler.calls[7]["tool"] == "get_layout_style"
+        assert MockBridgeHandler.calls[8]["tool"] == "apply_reference_layout"
+        assert MockBridgeHandler.calls[8]["arguments"]["reference_path"] == r"C:\ref\layout.mxd"
+        assert MockBridgeHandler.calls[8]["arguments"]["switch_to_layout"] is True
         print(json.dumps({
             "integration": "ok",
             "mock_bridge": True,

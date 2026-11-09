@@ -56,7 +56,15 @@ namespace ArcMapAI
             return restored;
         }
 
-        public async Task<string> RunAsync(string userText, ChatImageAttachment image, IProgress<string> progress, CancellationToken cancellationToken)
+        public async Task<string> RunAsync(string userText, ChatImageAttachment image,
+            IProgress<string> progress, CancellationToken cancellationToken)
+        {
+            return await RunAsync(userText, image, progress, cancellationToken, null);
+        }
+
+        public async Task<string> RunAsync(string userText, ChatImageAttachment image,
+            IProgress<string> progress, CancellationToken cancellationToken,
+            Action<ToolExecutionTraceEntry> toolTrace)
         {
             LlmSettings settings = LlmSettings.Load();
             string apiKey = settings.GetApiKey();
@@ -180,6 +188,12 @@ namespace ArcMapAI
                         {
                             toolPayload = new Dictionary<string, object> { { "ok", false }, { "error", ex.GetBaseException().Message } };
                         }
+                    }
+                    if (toolTrace != null)
+                    {
+                        try { toolTrace(ToolExecutionTrace.Create(name, argumentsJson,
+                            JsonUtil.AsObject(toolPayload))); }
+                        catch (Exception ex) { AppLog.Error("tool-trace", ex); }
                     }
                     _messages.Add(new Dictionary<string, object>
                     {

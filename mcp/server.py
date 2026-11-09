@@ -152,6 +152,30 @@ def apply_reference_layer_style(
 
 
 @mcp.tool()
+def get_layout_style() -> dict[str, Any]:
+    """只读读取当前 ArcMap 内存中的 PageLayout：页面尺寸、单位和每个元素的类型、边界、文字、字号、颜色、比例、地图关联。
+
+    用于 apply_reference_layout 之后回读核验；不是从磁盘上的基准 MXD 读取。
+    """
+    return _execute("get_layout_style")
+
+
+@mcp.tool()
+def apply_reference_layout(reference_path: str, switch_to_layout: bool = False) -> dict[str, Any]:
+    """按参考 MXD 原生布局载荷复刻当前文档：核对页面、保留当前主图框并恢复参考边界/比例，补齐整饰元素。
+
+    同名重复元素按实例顺序保留，地图环绕元素重新关联当前地图；逐项返回 applied/verified/failed/unsupported。
+    只改当前 MXD 内存显示，不保存文档、不修改参考 MXD 或源数据。
+    """
+    if not reference_path.strip():
+        raise ValueError("reference_path 不能为空")
+    return _execute("apply_reference_layout", {
+        "reference_path": reference_path,
+        "switch_to_layout": switch_to_layout,
+    })
+
+
+@mcp.tool()
 def open_mxd(path: str) -> dict[str, Any]:
     """在当前 ArcMap 中打开指定 MXD；不自动保存当前文档，仅用户明确要求时调用。"""
     return _execute("open_mxd", {"path": path})

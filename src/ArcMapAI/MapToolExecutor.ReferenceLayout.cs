@@ -1,0 +1,380 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using ESRI.ArcGIS.ArcMapUI;
+using ESRI.ArcGIS.Carto;
+using ESRI.ArcGIS.esriSystem;
+using ESRI.ArcGIS.Geometry;
+
+namespace ArcMapAI
+{
+    // Applies the reference PageLayout to the CURRENT in-memory document.
+    // The reference MXD is opened read-only inside ArcMap, the current main
+    // MapFrame is preserved, and previously generated replica elements are
+    // replaced by their native ArcObjects payloads. No approximate layout tool
+    // is used and no document is saved.
+    internal sealed partial class MapToolExecutor
+    {
+        private const string ReplicaElementMarker = "ArcMapAI.ReferenceLayout.v1";
+        private const double LayoutTolerance = 0.0001;
+
+        private static object GetLayoutStyle(IMxDocument document)
+        {
+            return MxdStyleReader.InspectCurrentLayoutStyle(document);
+        }
+
+        private object ApplyReferenceLayout(IMxDocument document, IDictionary<string, object> args)
+        {
+            string referencePath = MxdStyleReader.ValidateReferencePath(
+                JsonUtil.String(args, "reference_path", ""));
+            ReferenceStyleSnapshot snapshot = MxdStyleReader.ReadReferenceSnapshot(referencePath);
+            ReferenceLayoutApplyPlan plan = ReferenceLayoutApplyPlan.FromSnapshot(snapshot, referencePath);
+            plan.SwitchToLayout = JsonUtil.Bool(args, "switch_to_layout", false);
+
+            IPageLayout pageLayout = document.PageLayout;
+            if (pageLayout == null)
+                throw new InvalidOperationException("当前 MXD 没有可用的布局视图。");
+            IGraphicsContainer container = (IGraphicsContainer)pageLayout;
+            IFrameElement frameElement = container.FindFrame(document.FocusMap);
+            IMapFrame mapFrame = frameElement as IMapFrame;
+            if (mapFrame == null)
+                throw new InvalidOperationException("布局中没有当前地图的地图框。");
+            IActiveView pageView = (IActiveView)pageLayout;
+
+            VerifyPageSize(pageLayout, plan);
+            int removed = RemovePreviousReplicaElements(container);
+            foreach (ReferenceLayoutElementPlan item in plan.Elements)
+            {
+                ReferenceStyleApplyStep step = plan.Steps[item.StepIndex];
+                if (step.Status != "pending")
+                    continue;
+                try
+                {
+                    if (item.ElementType == "MapFrame")
+                        MarkStep(step, "applied", ApplyReferenceMapFrame(document, mapFrame, item), "");
+                    else
+                        MarkStep(step, "applied",
+                            RestoreReferenceLayoutElement(document, pageView, container,
+                                mapFrame, item), "");
+                }
+                catch (Exception ex)
+                {
+                    step.Status = "failed";
+                    step.Reason = "原生参考布局元素恢复失败；未替换为近似元素。" +
+                        ex.GetBaseException().Message;
+                    AppLog.Error("apply-reference-layout", ex);
+                }
+            }
+
+            if (plan.SwitchToLayout && !(document.ActiveView is IPageLayout))
+                document.ActiveView = pageView;
+            try { pageView.Refresh(); } catch { }
+            RefreshDocument(document);
+            return BuildLayoutApplyResult(plan, removed);
+        }
+
+        private static void VerifyPageSize(IPageLayout pageLayout, ReferenceLayoutApplyPlan plan)
+        {
+            ReferenceStyleApplyStep step = plan.Steps[0];
+            double width;
+            double height;
+            pageLayout.Page.QuerySize(out width, out height);
+            string units = pageLayout.Page.Units.ToString();
+            if (Math.Abs(width - plan.PageWidth) > LayoutTolerance ||
+                Math.Abs(height - plan.PageHeight) > LayoutTolerance ||
+                !String.Equals(units, plan.PageUnits, StringComparison.Ordinal))
+            {
+                step.Status = "unsupported";
+                step.Reason = "当前页面为 " + width.ToString("0.######", CultureInfo.InvariantCulture) +
+                    " × " + height.ToString("0.######", CultureInfo.InvariantCulture) + " " + units +
+                    "，与参考不一致；未自动换算或缩放，布局元素位置不能视为已准确复刻。";
+                step.ActualValue = width.ToString("0.######", CultureInfo.InvariantCulture) +
+                    " × " + height.ToString("0.######", CultureInfo.InvariantCulture) + " " + units;
+                return;
+            }
+            step.Status = "verified";
+            step.ActualValue = width.ToString("0.######", CultureInfo.InvariantCulture) +
+                " × " + height.ToString("0.######", CultureInfo.InvariantCulture) + " " + units;
+            step.Reason = "当前页面尺寸与单位已核对，无需修改。";
+        }
+
+        private static int RemovePreviousReplicaElements(IGraphicsContainer container)
+        {
+            List<IElement> matches = new List<IElement>();
+            container.Reset();
+            IElement element;
+            while ((element = container.Next()) != null)
+            {
+                IElementProperties2 properties = element as IElementProperties2;
+                if (properties == null)
+                    continue;
+                try
+                {
+                    if (String.Equals(Convert.ToString(properties.CustomProperty,
+                        CultureInfo.InvariantCulture), ReplicaElementMarker,
+                        StringComparison.Ordinal))
+                        matches.Add(element);
+                }
+                catch { }
+            }
+            foreach (IElement match in matches)
+                container.DeleteElement(match);
+            return matches.Count;
+        }
+
+        private static string ApplyReferenceMapFrame(IMxDocument document,
+            IMapFrame mapFrame, ReferenceLayoutElementPlan item)
+        {
+            if (!item.HasBounds)
+                throw new ArgumentException("参考 MapFrame 没有可用边界。");
+            IEnvelope envelope = new EnvelopeClass();
+            envelope.PutCoords(item.XMin, item.YMin, item.XMax, item.YMax);
+            IElement frameElement = (IElement)mapFrame;
+            frameElement.Geometry = envelope;
+            if (item.HasMapScale)
+                mapFrame.MapScale = item.MapScale;
+            if (!String.IsNullOrEmpty(item.MapName) && document.FocusMap != null &&
+                !String.Equals(document.FocusMap.Name, item.MapName, StringComparison.Ordinal))
+                document.FocusMap.Name = item.MapName;
+
+            IEnvelope actual = frameElement.Geometry.Envelope;
+            double actualScale = mapFrame.MapScale;
+            if (actual == null || Math.Abs(actual.XMin - item.XMin) > LayoutTolerance ||
+                Math.Abs(actual.YMin - item.YMin) > LayoutTolerance ||
+                Math.Abs(actual.XMax - item.XMax) > LayoutTolerance ||
+                Math.Abs(actual.YMax - item.YMax) > LayoutTolerance ||
+                (item.HasMapScale && Math.Abs(actualScale - item.MapScale) > 0.01))
+                throw new InvalidOperationException("MapFrame 边界或比例回读与参考不一致。");
+            return "bounds=(" + actual.XMin.ToString("0.######", CultureInfo.InvariantCulture) +
+                "," + actual.YMin.ToString("0.######", CultureInfo.InvariantCulture) + "," +
+                actual.XMax.ToString("0.######", CultureInfo.InvariantCulture) + "," +
+                actual.YMax.ToString("0.######", CultureInfo.InvariantCulture) +
+                ")；map_scale=" + actualScale.ToString("0.######", CultureInfo.InvariantCulture) +
+                "；map=" + (document.FocusMap == null ? "" : document.FocusMap.Name);
+        }
+
+        private static string RestoreReferenceLayoutElement(IMxDocument document,
+            IActiveView pageView, IGraphicsContainer container, IMapFrame mapFrame,
+            ReferenceLayoutElementPlan item)
+        {
+            IElement element = LoadReferenceElement(document, mapFrame, item);
+            bool legendFixedFrame = PrepareNativeLegendFrame(element);
+            if (item.ElementType == "TextElement" && !String.IsNullOrEmpty(item.Text))
+            {
+                ITextElement textElement = element as ITextElement;
+                if (textElement == null)
+                    throw new ArgumentException("参考 TextElement 载荷未恢复为文本元素。");
+                textElement.Text = item.Text;
+            }
+            ApplyElementGeometry(element, item);
+            IElementProperties properties = element as IElementProperties;
+            if (properties != null && !String.IsNullOrEmpty(item.Name))
+                properties.Name = item.Name;
+            IElementProperties2 properties2 = element as IElementProperties2;
+            if (properties2 == null)
+                throw new NotSupportedException("布局元素不支持 CustomProperty，无法保证重复执行不产生副本。");
+            properties2.CustomProperty = ReplicaElementMarker;
+            properties2.AutoTransform = false;
+            try { element.Activate(pageView.ScreenDisplay); } catch { }
+            container.AddElement(element, 0);
+            // Legends recalculate their own bounds when activated and inserted.
+            // Reapply the exact reference geometry after insertion and notify
+            // the container; otherwise the frame silently auto-fits.
+            if (item.HasBounds)
+            {
+                ApplyElementGeometry(element, item);
+                container.UpdateElement(element);
+            }
+            IEnvelope actual = element.Geometry == null ? null : element.Geometry.Envelope;
+            if (item.HasBounds && !BoundsMatch(actual, item))
+            {
+                // A legend can keep recalculating its content size. Ask the
+                // native map surround to fit the exact reference frame, then
+                // reapply the frame geometry one final time.
+                IMapSurroundFrame surroundFrame = element as IMapSurroundFrame;
+                if (surroundFrame != null && surroundFrame.MapSurround != null)
+                {
+                    IEnvelope target = new EnvelopeClass();
+                    target.PutCoords(item.XMin, item.YMin, item.XMax, item.YMax);
+                    bool changed;
+                    try
+                    {
+                        surroundFrame.MapSurround.FitToBounds(
+                            pageView.ScreenDisplay, target, out changed);
+                    }
+                    catch (Exception ex)
+                    {
+                        AppLog.Error("layout-fit-bounds", ex);
+                    }
+                    ApplyElementGeometry(element, item);
+                    container.UpdateElement(element);
+                    actual = element.Geometry == null ? null : element.Geometry.Envelope;
+                }
+            }
+            if (item.HasBounds && !BoundsMatch(actual, item))
+                throw new InvalidOperationException("布局元素边界回读与参考不一致。");
+            return item.ElementType + "；name=" + item.Name +
+                "；native_payload=" + (String.IsNullOrEmpty(item.NativePayload) ? "surround" : "frame") +
+                (legendFixedFrame ? "；legend_fixed_frame=true" : "") +
+                (String.IsNullOrEmpty(item.Text) ? "" : "；text=" + item.Text);
+        }
+
+        private static IElement LoadReferenceElement(IMxDocument document,
+            IMapFrame mapFrame, ReferenceLayoutElementPlan item)
+        {
+            Exception frameFailure = null;
+            if (!String.IsNullOrEmpty(item.NativePayload))
+            {
+                try
+                {
+                    object loaded = ArcObjectPayload.Read(item.NativeClassId, item.NativePayload);
+                    IElement element = loaded as IElement;
+                    if (element == null)
+                        throw new ArgumentException("原生载荷未恢复为 IElement。");
+                    IMapSurroundFrame surroundFrame = element as IMapSurroundFrame;
+                    if (surroundFrame != null)
+                        ReattachMapSurround(document, mapFrame, surroundFrame, item);
+                    return element;
+                }
+                catch (Exception ex)
+                {
+                    frameFailure = ex;
+                }
+            }
+            if (!String.IsNullOrEmpty(item.NativeSurroundPayload))
+            {
+                object loaded = ArcObjectPayload.Read(
+                    item.NativeSurroundClassId, item.NativeSurroundPayload);
+                IMapSurround surround = loaded as IMapSurround;
+                if (surround == null)
+                    throw new ArgumentException("地图环绕元素载荷未恢复为 IMapSurround。");
+                UID uid = new UIDClass();
+                uid.Value = item.NativeSurroundClassId;
+                IMapSurroundFrame surroundFrame = mapFrame.CreateSurroundFrame(uid, null);
+                if (surroundFrame == null)
+                    throw new InvalidOperationException("无法为当前地图创建参考地图环绕框。");
+                surroundFrame.MapSurround = surround;
+                ReattachMapSurround(document, mapFrame, surroundFrame, item);
+                return (IElement)surroundFrame;
+            }
+            if (frameFailure != null)
+                throw new InvalidOperationException("原生布局框及地图环绕载荷均无法恢复。", frameFailure);
+            throw new ArgumentException("参考布局元素没有可用原生载荷。");
+        }
+
+        private static void ReattachMapSurround(IMxDocument document, IMapFrame mapFrame,
+            IMapSurroundFrame surroundFrame, ReferenceLayoutElementPlan item)
+        {
+            surroundFrame.MapFrame = mapFrame;
+            IMapSurround surround = surroundFrame.MapSurround;
+            if (surround == null)
+                throw new InvalidOperationException("参考地图环绕框内没有可用的地图环绕对象。");
+            if (document.FocusMap != null)
+                surround.Map = document.FocusMap;
+            if (!String.IsNullOrEmpty(item.MapSurroundName))
+                surround.Name = item.MapSurroundName;
+        }
+
+        private static bool PrepareNativeLegendFrame(IElement element)
+        {
+            IMapSurroundFrame surroundFrame = element as IMapSurroundFrame;
+            if (surroundFrame == null || surroundFrame.MapSurround == null)
+                return false;
+            ILegend3 legend = surroundFrame.MapSurround as ILegend3;
+            if (legend == null)
+                return false;
+            try
+            {
+                // Keep the reference frame exactly sized while letting native
+                // legend items flow/shrink inside it. Without this ArcMap
+                // auto-resizes the legend frame when layers are re-rendered.
+                legend.FixedFrame = true;
+                if (legend.SupportsAutoColumns)
+                    legend.AutoColumns = true;
+                legend.AutoFit = true;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error("legend-fixed-frame", ex);
+                return false;
+            }
+        }
+
+        private static bool BoundsMatch(IEnvelope actual, ReferenceLayoutElementPlan item)
+        {
+            return actual != null &&
+                Math.Abs(actual.XMin - item.XMin) <= LayoutTolerance &&
+                Math.Abs(actual.YMin - item.YMin) <= LayoutTolerance &&
+                Math.Abs(actual.XMax - item.XMax) <= LayoutTolerance &&
+                Math.Abs(actual.YMax - item.YMax) <= LayoutTolerance;
+        }
+
+        private static void ApplyElementGeometry(IElement element,
+            ReferenceLayoutElementPlan item)
+        {
+            if (!item.HasBounds)
+                return;
+            if (String.Equals(item.GeometryKind, "point", StringComparison.Ordinal))
+            {
+                IPoint point = new PointClass();
+                point.PutCoords(item.XMin, item.YMin);
+                element.Geometry = point;
+            }
+            else
+            {
+                IEnvelope envelope = new EnvelopeClass();
+                envelope.PutCoords(item.XMin, item.YMin, item.XMax, item.YMax);
+                element.Geometry = envelope;
+            }
+        }
+
+        private static void MarkStep(ReferenceStyleApplyStep step, string status,
+            string actualValue, string reason)
+        {
+            step.Status = status;
+            step.ActualValue = actualValue ?? "";
+            if (!String.IsNullOrEmpty(reason))
+                step.Reason = reason;
+        }
+
+        private static object BuildLayoutApplyResult(ReferenceLayoutApplyPlan plan, int removed)
+        {
+            int applied = 0;
+            int verified = 0;
+            int failed = 0;
+            int unsupported = 0;
+            List<object> items = new List<object>();
+            foreach (ReferenceStyleApplyStep step in plan.Steps)
+            {
+                if (step.Status == "pending")
+                {
+                    step.Status = "unsupported";
+                    if (String.IsNullOrEmpty(step.Reason))
+                        step.Reason = "该项未被应用，不能视为已完成。";
+                }
+                if (step.Status == "applied") applied++;
+                else if (step.Status == "verified") verified++;
+                else if (step.Status == "failed") failed++;
+                else unsupported++;
+                items.Add(step.ToDictionary());
+            }
+            return new Dictionary<string, object>
+            {
+                { "reference_path", plan.ReferencePath },
+                { "layout_element_count", plan.Elements.Count },
+                { "replaced_previous_elements", removed },
+                { "applied", applied },
+                { "verified", verified },
+                { "failed", failed },
+                { "unsupported", unsupported },
+                { "items", items },
+                { "current_document_modified", true },
+                { "current_document_saved", false },
+                { "reference_document_modified", false },
+                { "source_data_modified", false },
+                { "note", "保留当前主图框并恢复参考边界/比例；其他元素按原生载荷逐个恢复。failed/unsupported 不得写成完成。" }
+            };
+        }
+    }
+}

@@ -2,6 +2,37 @@
 
 本项目的所有重要变更记录在此。版本号遵循语义化版本，Git 标签使用 `v` 前缀。
 
+## [0.14.2] - 2026-11-09
+
+### Added
+
+- 新增 `get_layout_style` 与 `apply_reference_layout`，工具总数 28 → 30。前者只读读取当前内存 PageLayout 的页面、元素类型/名称/边界/文字/字号/比例/地图关联；后者按参考 MXD 原生布局载荷恢复页面元素，保留当前主图框并调整边界与比例，按实例顺序补齐重复图例、指北针、比例尺和标题。
+- 新增原生 ArcObjects 持久化载荷：符号、标注类和布局元素通过 `IPersistStream` / `IMemoryBlobStream` 保存为 CLSID + Base64，在同一 ArcGIS Desktop 进程内恢复原生符号类型、原生标注类与布局元素；载荷上限 1 MB，失败时明确报告，不以近似符号冒充参考。
+- 新增 `ToolExecutionTrace`：Agent 面板显示命令序号、工具名、关键参数及 `done / failed / blocked` 结果；重复调用护栏拦截的命令不会被写成已执行。
+- 新增 `mcp/replicate_sh_result.py`、`tools/make_replication_report.py` 和独立 `tools/ArcObjectsPayloadProbe`：记录真实工具调用、生成命令轨迹/CSV/HTML 报告，并隔离诊断 ArcObjects 持久化问题。
+
+### Fixed
+
+- 修复直接持久化 `MapSurroundFrame` 时活动地图反向引用触发 COM 递归 / ArcMap StackOverflow 退出：先经 `IObjectCopy` 生成脱离文档的深拷贝，再保存载荷；`MapFrame` 本身不进入普通持久化路径。
+- 复合点/线符号不再被误标为 unsupported：读取 `multi-layer-marker`、`multi-layer-line`、`cartographic-line` 等符号族，并以原生载荷为权威；简单颜色、尺寸、描边继续作为可读核验字段。
+- `apply_reference_layer_style` 恢复并验证参考标注的 `WhereClause`（如 `"CLASS" = 'GL03'`）；普通 `set_layer_labels` 仍清空旧过滤条件，防止残缺 SQL 重现。原生标注载荷恢复失败时不再提前清空现有标注类。
+- 布局元素恢复后重新关联当前 `MapFrame` / `FocusMap`；同名重复元素按实例顺序保留。图例通过原生 `FixedFrame / AutoColumns / AutoFit` 维持参考框边界，重复执行只替换带插件标记的元素。
+- 命令轨迹预览省略 Base64 原生载荷，保留图层/布局名称及“完整对象已原样传入”说明，避免面板被长文本淹没。
+
+### Verification
+
+- 核心断言 381 项通过（新增布局计划、重复同名元素、原生载荷序列化、命令轨迹状态与参数压缩等断言）；MCP 30 工具发现、模拟桥 9 次调用、安装器 6 项测试通过。
+- 真实参考 `E:\arcgis\gis课\Chp5\Ex1\Result\SH_result.mxd`、基准 `shanghai.mxd`：44 条最终工具命令全部成功；7 图层逐项回读一致，15 个原生符号载荷字节一致，7 个原生标注类恢复；布局 7 个元素写入并核验一致（5 个地图环绕元素全部关联当前 MapFrame），0 failed / 0 unsupported。
+- 先人为扰动 7 个图层与道路标注，再复刻并回读，证明 before → after 真实变化；参考与基准磁盘 SHA256 前后一致，当前 MXD 未保存，未调用 `export_map` / `open_mxd`，源数据未修改。
+- v0.14.2 已安装并运行，`/health` 返回 `plugin_version=0.14.2`、`tool_count=30`。最终安装包 SHA256 `3072293fbeafc1e9c64c7f8d5796cdbf3146afd0fb2531673f2be3202b1bec75`。
+- 结果存档：`dist/v0142-sh-replication-result.json`、`dist/v0142-sh-replication-commands.json` / `.csv`、`dist/v0142-sh-replication-report.html`、`dist/v0142-sh-reference-native.json`。
+
+### Known limitations
+
+- 未内置参考图与结果图的像素级视觉差异核验；未给出导出路径，因此本轮未导出图片。
+- 栅格 renderer、比例符号、点密度及多标注类的完整写入仍是后续缺口；本次参考未覆盖这些类型。
+- 30 分钟长稳测试尚未执行；原生载荷限定同一 ArcGIS Desktop 进程/版本内使用。
+
 ## [0.14.1] - 2026-11-05
 
 ### Added

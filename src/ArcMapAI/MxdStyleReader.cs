@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using ESRI.ArcGIS.ArcMapUI;
 using ESRI.ArcGIS.Carto;
 using ESRI.ArcGIS.Display;
 using ESRI.ArcGIS.esriSystem;
@@ -22,31 +23,44 @@ namespace ArcMapAI
 
         public static object InspectMxdStyle(IDictionary<string, object> args)
         {
-            string path = JsonUtil.String(args, "path", "").Trim().Trim('"');
+            string path = ValidateReferencePath(JsonUtil.String(args, "path", ""));
+            ReferenceStyleSnapshot snapshot = ReadReferenceSnapshot(path);
+            List<ReplicationChecklistItem> checklist = ReferenceStyleChecklist.Build(snapshot);
+            List<object> checklistRows = new List<object>();
+            foreach (ReplicationChecklistItem item in checklist)
+                checklistRows.Add(item.ToDictionary());
+            Dictionary<string, object> result = snapshot.ToDictionary();
+            result["checklist_count"] = checklistRows.Count;
+            result["checklist"] = checklistRows;
+            result["current_document_modified"] = false;
+            result["reference_file_modified"] = false;
+            return result;
+        }
+
+        // A layout application reads the same typed snapshot inside ArcMap.
+        // This avoids sending large Base64 payloads through the 1 MB local
+        // bridge and keeps one definition of reference layout values.
+        public static string ValidateReferencePath(string rawPath)
+        {
+            string path = (rawPath ?? "").Trim().Trim('"');
             if (String.IsNullOrWhiteSpace(path))
-                throw new ArgumentException("path 不能为空。");
+                throw new ArgumentException("reference_path 不能为空。");
             try { path = System.IO.Path.GetFullPath(path); }
             catch (Exception ex) { throw new ArgumentException("路径无效: " + path, ex); }
             if (!String.Equals(System.IO.Path.GetExtension(path), ".mxd", StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("inspect_mxd_style 仅接受 .mxd 文件。");
+                throw new ArgumentException("参考文件仅接受 .mxd 文件。");
             if (!File.Exists(path))
                 throw new FileNotFoundException("MXD 文件不存在", path);
+            return path;
+        }
 
+        public static ReferenceStyleSnapshot ReadReferenceSnapshot(string path)
+        {
             IMapDocument mapDocument = new MapDocumentClass();
             try
             {
                 mapDocument.Open(path, "");
-                ReferenceStyleSnapshot snapshot = ReadSnapshot(path, mapDocument);
-                List<ReplicationChecklistItem> checklist = ReferenceStyleChecklist.Build(snapshot);
-                List<object> checklistRows = new List<object>();
-                foreach (ReplicationChecklistItem item in checklist)
-                    checklistRows.Add(item.ToDictionary());
-                Dictionary<string, object> result = snapshot.ToDictionary();
-                result["checklist_count"] = checklistRows.Count;
-                result["checklist"] = checklistRows;
-                result["current_document_modified"] = false;
-                result["reference_file_modified"] = false;
-                return result;
+                return ReadSnapshot(path, mapDocument);
             }
             finally
             {
@@ -54,6 +68,29 @@ namespace ArcMapAI
                 if (Marshal.IsComObject(mapDocument))
                     Marshal.ReleaseComObject(mapDocument);
             }
+        }
+
+        // Read the CURRENT in-memory layout, not the base MXD on disk.
+        public static Dictionary<string, object> InspectCurrentLayoutStyle(IMxDocument document)
+        {
+            if (document == null || document.PageLayout == null)
+                throw new InvalidOperationException("当前文档没有可用的布局视图。");
+            ReferenceStyleSnapshot snapshot = new ReferenceStyleSnapshot();
+            ReadPageLayout(document.PageLayout, snapshot, false);
+            List<object> elements = new List<object>();
+            foreach (ReferenceLayoutElementStyle element in snapshot.LayoutElements)
+                elements.Add(element.ToVerificationDictionary());
+            return new Dictionary<string, object>
+            {
+                { "page_width", ReferenceStyleSnapshot.Round(snapshot.PageWidth) },
+                { "page_height", ReferenceStyleSnapshot.Round(snapshot.PageHeight) },
+                { "page_units", snapshot.PageUnits ?? "" },
+                { "active_map_name", document.FocusMap == null ? "" : document.FocusMap.Name },
+                { "layout_element_count", elements.Count },
+                { "layout_elements", elements },
+                { "read_only", true },
+                { "note", "本结果来自当前 ArcMap 内存中的 PageLayout；不是磁盘基准 MXD。" }
+            };
         }
 
         // Reuse the exact same read-only extraction for a layer in the current
@@ -83,7 +120,7 @@ namespace ArcMapAI
                 SizeBytes = info.Length,
                 LastWriteTime = info.LastWriteTime.ToString("s", CultureInfo.InvariantCulture)
             };
-            ReadPageLayout(mapDocument, snapshot);
+            ReadPageLayout(mapDocument.PageLayout, snapshot, true);
             for (int mapIndex = 0; mapIndex < mapDocument.MapCount; mapIndex++)
             {
                 IMap map = mapDocument.get_Map(mapIndex);
@@ -101,9 +138,9 @@ namespace ArcMapAI
             return snapshot;
         }
 
-        private static void ReadPageLayout(IMapDocument mapDocument, ReferenceStyleSnapshot snapshot)
+        private static void ReadPageLayout(IPageLayout pageLayout,
+            ReferenceStyleSnapshot snapshot, bool captureNativePayload)
         {
-            IPageLayout pageLayout = mapDocument.PageLayout;
             if (pageLayout == null)
                 return;
             double width;
@@ -120,25 +157,40 @@ namespace ArcMapAI
             {
                 if (snapshot.LayoutElements.Count >= MaxLayoutElements)
                     break;
-                snapshot.LayoutElements.Add(ReadLayoutElement(element));
+                snapshot.LayoutElements.Add(ReadLayoutElement(element, captureNativePayload));
             }
         }
 
-        private static ReferenceLayoutElementStyle ReadLayoutElement(IElement element)
+        private static ReferenceLayoutElementStyle ReadLayoutElement(IElement element,
+            bool captureNativePayload)
         {
             ReferenceLayoutElementStyle style = new ReferenceLayoutElementStyle
             {
                 Name = ElementName(element),
                 ElementType = ElementTypeName(element)
             };
-            if (element.Geometry != null && element.Geometry.Envelope != null)
+            if (element.Geometry != null)
             {
-                IEnvelope bounds = element.Geometry.Envelope;
-                style.HasBounds = true;
-                style.XMin = bounds.XMin;
-                style.YMin = bounds.YMin;
-                style.XMax = bounds.XMax;
-                style.YMax = bounds.YMax;
+                IPoint point = element.Geometry as IPoint;
+                if (point != null)
+                {
+                    style.GeometryKind = "point";
+                    style.HasBounds = true;
+                    style.XMin = point.X;
+                    style.YMin = point.Y;
+                    style.XMax = point.X;
+                    style.YMax = point.Y;
+                }
+                else if (element.Geometry.Envelope != null)
+                {
+                    IEnvelope bounds = element.Geometry.Envelope;
+                    style.GeometryKind = "envelope";
+                    style.HasBounds = true;
+                    style.XMin = bounds.XMin;
+                    style.YMin = bounds.YMin;
+                    style.XMax = bounds.XMax;
+                    style.YMax = bounds.YMax;
+                }
             }
             ITextElement textElement = element as ITextElement;
             if (textElement != null)
@@ -157,7 +209,44 @@ namespace ArcMapAI
                     style.MapName = mapFrame.Map.Name;
                 style.HasMapScale = true;
                 style.MapScale = mapFrame.MapScale;
+                return style;
             }
+
+            IMapSurroundFrame surroundFrame = element as IMapSurroundFrame;
+            if (surroundFrame != null)
+            {
+                try { style.MapFrameAssociated = surroundFrame.MapFrame != null; }
+                catch { style.MapFrameAssociated = false; }
+                IMapSurround surround = surroundFrame.MapSurround;
+                if (surround != null)
+                {
+                    style.MapSurroundName = surround.Name ?? "";
+                    if (surround.Map != null)
+                        style.MapName = surround.Map.Name;
+                    else if (surroundFrame.MapFrame != null && surroundFrame.MapFrame.Map != null)
+                        style.MapName = surroundFrame.MapFrame.Map.Name;
+                }
+                else if (surroundFrame.MapFrame != null && surroundFrame.MapFrame.Map != null)
+                    style.MapName = surroundFrame.MapFrame.Map.Name;
+            }
+            if (!captureNativePayload)
+                return style;
+
+            // MapFrame has a live map back-reference, so it is never persisted.
+            // A MapSurroundFrame also points back to its own MapFrame; saving
+            // the live object directly can recurse. ObjectCopy produces a
+            // detached deep copy whose native state is safe to persist.
+            string classId;
+            string payload;
+            string error;
+            if (ArcObjectPayload.TryWriteSafeCopy(element,
+                out classId, out payload, out error))
+            {
+                style.NativeClassId = classId;
+                style.NativePayload = payload;
+            }
+            else
+                style.NativeError = error;
             return style;
         }
 
@@ -369,10 +458,21 @@ namespace ArcMapAI
                     continue;
                 ReferenceLabelStyle label = new ReferenceLabelStyle
                 {
-                    Enabled = geoLayer.DisplayAnnotation,
+                    Enabled = properties.DisplayAnnotation,
                     ClassName = SafeText(properties.Class),
                     WhereClause = SafeText(properties.WhereClause)
                 };
+                string nativeClassId;
+                string nativePayload;
+                string nativeError;
+                if (ArcObjectPayload.TryWrite(properties, out nativeClassId,
+                    out nativePayload, out nativeError))
+                {
+                    label.NativeClassId = nativeClassId;
+                    label.NativePayload = nativePayload;
+                }
+                else
+                    label.NativeError = nativeError;
                 ILabelEngineLayerProperties engine = properties as ILabelEngineLayerProperties;
                 if (engine != null)
                 {
@@ -404,11 +504,31 @@ namespace ArcMapAI
             if (symbol == null)
                 return null;
             ReferenceSymbolStyle style = new ReferenceSymbolStyle();
+            string nativeClassId;
+            string nativePayload;
+            string nativeError;
+            if (ArcObjectPayload.TryWrite(symbol, out nativeClassId, out nativePayload, out nativeError))
+            {
+                style.NativeClassId = nativeClassId;
+                style.NativePayload = nativePayload;
+            }
+            else
+                style.NativeError = nativeError;
+            style.SymbolType = ArcObjectPayload.SymbolFamily(symbol);
+
+            ICharacterMarkerSymbol characterMarker = symbol as ICharacterMarkerSymbol;
+            if (characterMarker != null)
+            {
+                style.Color = ArcObjectPayload.ColorToHex(characterMarker.Color);
+                style.HasSize = true;
+                style.Size = characterMarker.Size;
+                return style;
+            }
 
             ISimpleMarkerSymbol marker = symbol as ISimpleMarkerSymbol;
             if (marker != null)
             {
-                style.SymbolType = "marker";
+                style.SymbolType = "simple-marker";
                 style.Color = ColorToHex(marker.Color);
                 style.HasSize = true;
                 style.Size = marker.Size;
@@ -431,6 +551,42 @@ namespace ArcMapAI
                 style.SymbolType = "fill";
                 style.Color = ColorToHex(fill.Color);
                 ISimpleLineSymbol outline = fill.Outline as ISimpleLineSymbol;
+                if (outline != null)
+                {
+                    style.HasOutlineWidth = true;
+                    style.OutlineColor = ColorToHex(outline.Color);
+                    style.OutlineWidth = outline.Width;
+                }
+                return style;
+            }
+
+            // Composite/cartographic objects are not reduced to a guessed
+            // simple symbol. The native payload remains authoritative; these
+            // readable values are only used for reporting and verification.
+            ILineSymbol genericLine = symbol as ILineSymbol;
+            if (genericLine != null)
+            {
+                style.SymbolType = ArcObjectPayload.SymbolFamily(symbol);
+                style.Color = ColorToHex(genericLine.Color);
+                style.HasSize = true;
+                style.Size = genericLine.Width;
+                return style;
+            }
+            IMarkerSymbol genericMarker = symbol as IMarkerSymbol;
+            if (genericMarker != null)
+            {
+                style.SymbolType = ArcObjectPayload.SymbolFamily(symbol);
+                style.Color = ColorToHex(genericMarker.Color);
+                style.HasSize = true;
+                style.Size = genericMarker.Size;
+                return style;
+            }
+            IFillSymbol genericFill = symbol as IFillSymbol;
+            if (genericFill != null)
+            {
+                style.SymbolType = ArcObjectPayload.SymbolFamily(symbol);
+                style.Color = ColorToHex(genericFill.Color);
+                ILineSymbol outline = genericFill.Outline as ILineSymbol;
                 if (outline != null)
                 {
                     style.HasOutlineWidth = true;

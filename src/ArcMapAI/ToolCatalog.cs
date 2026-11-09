@@ -7,7 +7,7 @@ namespace ArcMapAI
         private static readonly List<Dictionary<string, object>> CachedTools = BuildOpenAiTools();
 
         // The schema is immutable after startup. Reusing it avoids rebuilding
-        // 28 nested dictionaries on every Agent tool round.
+        // 30 nested tool definitions on every Agent tool round.
         public static List<Dictionary<string, object>> CreateOpenAiTools()
         {
             return CachedTools;
@@ -40,12 +40,18 @@ namespace ArcMapAI
             {
                 { "layer", Parameter("string", "图层名称或 list_layers 返回的 path") }
             }, new[] { "layer" })));
-            tools.Add(Tool("apply_reference_layer_style", "把 inspect_mxd_style 返回的单个图层样式对象应用到当前文档对应图层：可见性、透明度、simple/unique-values/class-breaks renderer 的逐类参考颜色与尺寸、标注；逐项返回 applied/failed/unsupported，不修改源数据和参考 MXD。高保真复刻执行阶段优先使用。", ObjectSchema(new Dictionary<string, object>
+            tools.Add(Tool("apply_reference_layer_style", "把 inspect_mxd_style 返回的单个图层样式对象应用到当前文档对应图层：可见性、透明度、simple/unique-values/class-breaks renderer 的逐类参考颜色与尺寸、原生符号、标注及过滤条件；逐项返回 applied/failed/unsupported，不修改源数据和参考 MXD。高保真复刻执行阶段优先使用。", ObjectSchema(new Dictionary<string, object>
             {
                 { "layer_style", ObjectParameter("inspect_mxd_style 返回的 data_frames[].layers[] 中某一个图层对象，原样传入，不要改写数值") },
                 { "layer", Parameter("string", "可选：当前文档目标图层名称或 list_layers 的 path；省略时用参考样式中的图层名") },
                 { "apply_labels", Parameter("boolean", "是否同步应用参考标注，默认 true") }
             }, new[] { "layer_style" })));
+            tools.Add(Tool("get_layout_style", "只读读取当前 ArcMap 内存中的 PageLayout：页面尺寸、单位，以及每个布局元素的类型、名称、边界、文字、字号、颜色、比例和地图关联；用于 apply_reference_layout 后回读核验。", ObjectSchema(new Dictionary<string, object>(), new string[0])));
+            tools.Add(Tool("apply_reference_layout", "按参考 MXD 的原生布局载荷复刻当前文档 PageLayout：核对页面，保留当前主图框并恢复参考边界与比例，再逐个恢复标题、图例、指北针、比例尺等元素并关联当前地图。逐项返回 applied/verified/failed/unsupported；同名重复元素按实例顺序保留。不保存当前 MXD、不修改参考或源数据。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "reference_path", Parameter("string", "参考 MXD 文件绝对路径；插件会在 ArcMap 内只读打开并提取原生布局载荷") },
+                { "switch_to_layout", Parameter("boolean", "是否把活动视图切换到布局视图，默认 false") }
+            }, new[] { "reference_path" })));
             tools.Add(Tool("open_mxd", "在当前 ArcMap 中打开指定 MXD。不会自动保存当前文档；有未保存修改时由 ArcMap 弹出确认。仅用户明确要求打开/切换文档时调用。", ObjectSchema(new Dictionary<string, object>
             {
                 { "path", Parameter("string", "MXD 文件绝对路径") }

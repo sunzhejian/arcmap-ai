@@ -25,6 +25,8 @@ namespace CoreTests
                 TestReferenceStyleModel();
                 TestReferenceStyleChecklist();
                 TestReferenceStyleApplyPlan();
+                TestReferenceLayoutApplyPlan();
+                TestToolExecutionTrace();
                 TestToolCatalogCache();
                 TestCommandSuggestionLayout();
                 TestConversationMemory();
@@ -115,6 +117,9 @@ namespace CoreTests
                 Assert(prompt.Contains("inspect_mxd_style"), "复刻协议必须优先高保真样式提取");
                 Assert(prompt.Contains("apply_reference_layer_style"),
                     "复刻协议必须包含参考样式应用工具");
+                Assert(prompt.Contains("apply_reference_layout") &&
+                    prompt.Contains("get_layout_style"),
+                    "复刻协议必须包含参考布局应用与布局回读工具");
                 Assert(prompt.Contains("inspect_mxd") && prompt.Contains("read_text_file") &&
                     prompt.Contains("add_feature_layer"), "复刻协议缺少参考读取工具");
                 Assert(prompt.Contains("done / failed / unsupported"),
@@ -584,14 +589,185 @@ namespace CoreTests
             Pass();
         }
 
+        private static void TestReferenceLayoutApplyPlan()
+        {
+            ReferenceStyleSnapshot snapshot = new ReferenceStyleSnapshot
+            {
+                Path = @"C:\ref\layout.mxd",
+                PageWidth = 11,
+                PageHeight = 8.5,
+                PageUnits = "esriInches"
+            };
+            ReferenceLayoutElementStyle legendOne = new ReferenceLayoutElementStyle
+            {
+                Name = "图例",
+                ElementType = "MapSurroundFrame",
+                GeometryKind = "envelope",
+                HasBounds = true,
+                XMin = 7.5,
+                YMin = 1.1,
+                XMax = 9.5,
+                YMax = 3.5,
+                NativeClassId = "{CLSID-FRAME}",
+                NativePayload = "FRAME-ONE",
+                NativeSurroundClassId = "{CLSID-LEGEND}",
+                NativeSurroundPayload = "LEGEND-ONE"
+            };
+            snapshot.LayoutElements.Add(legendOne);
+            snapshot.LayoutElements.Add(new ReferenceLayoutElementStyle
+            {
+                Name = "图例",
+                ElementType = "MapSurroundFrame",
+                GeometryKind = "envelope",
+                HasBounds = true,
+                XMin = 7.7,
+                YMin = 1.2,
+                XMax = 8.8,
+                YMax = 5.4,
+                NativeClassId = "{CLSID-FRAME}",
+                NativePayload = "FRAME-TWO",
+                NativeSurroundClassId = "{CLSID-LEGEND}",
+                NativeSurroundPayload = "LEGEND-TWO"
+            });
+            snapshot.LayoutElements.Add(new ReferenceLayoutElementStyle
+            {
+                Name = "上海市行政区划图",
+                ElementType = "MapFrame",
+                GeometryKind = "envelope",
+                HasBounds = true,
+                XMin = 0.7097,
+                YMin = 0.75,
+                XMax = 10.2097,
+                YMax = 7.75,
+                HasMapScale = true,
+                MapScale = 24073.65553
+            });
+            snapshot.LayoutElements.Add(new ReferenceLayoutElementStyle
+            {
+                Name = "",
+                ElementType = "TextElement",
+                GeometryKind = "point",
+                HasBounds = true,
+                XMin = 5.5,
+                YMin = 7.7645,
+                XMax = 5.5,
+                YMax = 7.7645,
+                Text = "上海市行政区划图",
+                FontSize = 26,
+                NativeClassId = "{CLSID-TEXT}",
+                NativePayload = "TITLE"
+            });
+            snapshot.LayoutElements.Add(new ReferenceLayoutElementStyle
+            {
+                Name = "North Arrow",
+                ElementType = "MapSurroundFrame",
+                NativeError = "对象不支持 IPersistStream。"
+            });
+
+            ReferenceLayoutApplyPlan plan = ReferenceLayoutApplyPlan.FromSnapshot(
+                snapshot, snapshot.Path);
+            Assert(plan.Steps.Count == snapshot.LayoutElements.Count + 1,
+                "页面核对与每个布局元素都必须产生独立步骤");
+            Assert(plan.Elements.Count == 5, "布局元素数量必须与参考一致");
+            Assert(plan.Elements[0].Name == "图例" && plan.Elements[1].Name == "图例",
+                "同名图例必须保留为两个独立实例");
+            Assert(plan.Elements[0].NativePayload == "FRAME-ONE" &&
+                plan.Elements[1].NativePayload == "FRAME-TWO",
+                "同名图例不得合并或覆盖原生载荷");
+            Assert(plan.Elements[0].StepIndex != plan.Elements[1].StepIndex,
+                "同名图例必须分别对应独立核验步骤");
+            Assert(plan.Steps[0].Category == "page" && plan.Steps[0].Status == "pending",
+                "第一个步骤必须是页面核对");
+            Assert(plan.Steps[3].Category == "map-frame" && plan.Steps[3].Status == "pending",
+                "参考 MapFrame 应保留当前主图框并调整边界/比例");
+            Assert(plan.Steps[5].Status == "unsupported" &&
+                plan.Steps[5].Reason.Contains("IPersistStream"),
+                "没有原生载荷的布局元素必须如实标记 unsupported");
+            Assert(plan.Elements[3].GeometryKind == "point",
+                "文本元素的点几何必须保留，不能误当成矩形");
+
+            Dictionary<string, object> verification = legendOne.ToVerificationDictionary();
+            Assert(!verification.ContainsKey("native_payload") &&
+                !verification.ContainsKey("native_surround_payload"),
+                "布局核验输出不得携带 Base64 原生载荷");
+            Assert(Convert.ToBoolean(verification["native_payload_present"]) &&
+                Convert.ToBoolean(verification["native_surround_payload_present"]),
+                "布局核验输出必须标明原生载荷存在");
+            Assert(Convert.ToString(verification["geometry_kind"]) == "envelope" &&
+                Convert.ToString(verification["map_surround_name"]) == "",
+                "布局核验输出必须包含几何类型与地图环绕名称");
+            string serialized = JsonUtil.Serialize(snapshot.ToDictionary());
+            Assert(serialized.Contains("native_surround_payload") &&
+                serialized.Contains("LEGEND-ONE"),
+                "参考快照必须把地图环绕原生载荷传给应用端");
+            Pass();
+        }
+
+        private static void TestToolExecutionTrace()
+        {
+            Dictionary<string, object> success = new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "result", new Dictionary<string, object>
+                    {
+                        { "layer", "道路" }, { "applied", 5 },
+                        { "failed", 0 }, { "unsupported", 0 }
+                    }
+                }
+            };
+            ToolExecutionTraceEntry done = ToolExecutionTrace.Create(
+                "apply_reference_layer_style", "{\"layer\":\"道路\"}", success);
+            Assert(done.Status == "done" && done.Summary.Contains("layer=道路"),
+                "成功工具必须显示 done 与真实结果摘要");
+            Assert(ToolExecutionTrace.Format(7, done).Contains("命令 #7") &&
+                ToolExecutionTrace.Format(7, done).Contains("apply_reference_layer_style"),
+                "面板轨迹必须显示命令序号和工具名");
+
+            Dictionary<string, object> failure = new Dictionary<string, object>
+            {
+                { "ok", false }, { "error", "原生符号恢复失败" }
+            };
+            ToolExecutionTraceEntry failed = ToolExecutionTrace.Create(
+                "apply_reference_layer_style", "{}", failure);
+            Assert(failed.Status == "failed" && failed.Summary.Contains("原生符号"),
+                "失败工具必须显示 failed 与真实错误");
+
+            Dictionary<string, object> blocked = new Dictionary<string, object>
+            {
+                { "ok", false }, { "blocked_repetition", true },
+                { "error", "重复调用被拦截" }
+            };
+            ToolExecutionTraceEntry blockedEntry = ToolExecutionTrace.Create(
+                "get_map_info", "{}", blocked);
+            Assert(blockedEntry.Status == "blocked" &&
+                blockedEntry.Summary.Contains("未执行"),
+                "被重复调用护栏拦截的命令不得写成已执行");
+
+            string longPayload = new string('A', 5000);
+            string compact = ToolExecutionTrace.CompactArguments(
+                "{\"layer_style\":{\"name\":\"区县政府\",\"native_payload\":\"" +
+                longPayload + "\"},\"layout_style\":{\"layout_elements\":[]}," +
+                "\"reference_path\":\"C:\\\\ref\\\\map.mxd\"}");
+            Assert(!compact.Contains(longPayload), "参数预览不得输出完整原生载荷");
+            Assert(compact.Contains("区县政府") && compact.Contains("省略长载荷"),
+                "参数预览应保留参考图层名并明确标注载荷省略");
+            Assert(compact.Length <= ToolExecutionTrace.MaximumPreviewLength,
+                "参数预览必须受长度上限约束");
+            Assert(ToolExecutionTrace.CompactArguments("not-json") == "<参数 JSON 无效>",
+                "无效参数 JSON 必须如实报告");
+            Pass();
+        }
+
         private static void TestToolCatalogCache()
         {
             List<Dictionary<string, object>> first = ToolCatalog.CreateOpenAiTools();
             List<Dictionary<string, object>> second = ToolCatalog.CreateOpenAiTools();
-            Assert(first.Count == 28, "工具 schema 数量应为 28");
+            Assert(first.Count == 30, "工具 schema 数量应为 30");
             bool hasStyleInspector = false;
             bool hasStyleApplier = false;
             bool hasStyleReader = false;
+            bool hasLayoutApplier = false;
+            bool hasLayoutReader = false;
             foreach (Dictionary<string, object> tool in first)
             {
                 string json = JsonUtil.Serialize(tool);
@@ -601,10 +777,16 @@ namespace CoreTests
                     hasStyleApplier = true;
                 if (json.Contains("get_layer_style"))
                     hasStyleReader = true;
+                if (json.Contains("apply_reference_layout"))
+                    hasLayoutApplier = true;
+                if (json.Contains("get_layout_style"))
+                    hasLayoutReader = true;
             }
             Assert(hasStyleInspector, "工具目录应包含 inspect_mxd_style");
             Assert(hasStyleApplier, "工具目录应包含 apply_reference_layer_style");
             Assert(hasStyleReader, "工具目录应包含 get_layer_style");
+            Assert(hasLayoutApplier, "工具目录应包含 apply_reference_layout");
+            Assert(hasLayoutReader, "工具目录应包含 get_layout_style");
             Assert(Object.ReferenceEquals(first, second), "工具 schema 应复用缓存实例");
             Pass();
         }

@@ -75,6 +75,9 @@
     <Compile Include="..\..\src\ArcMapAI\ToolCallGuard.cs">
       <Link>Source\ToolCallGuard.cs</Link>
     </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ToolExecutionTrace.cs">
+      <Link>Source\ToolExecutionTrace.cs</Link>
+    </Compile>
     <Compile Include="..\..\src\ArcMapAI\ReferenceStyleModel.cs">
       <Link>Source\ReferenceStyleModel.cs</Link>
     </Compile>
@@ -83,6 +86,9 @@
     </Compile>
     <Compile Include="..\..\src\ArcMapAI\ReferenceStyleApplyPlan.cs">
       <Link>Source\ReferenceStyleApplyPlan.cs</Link>
+    </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ReferenceLayoutApplyPlan.cs">
+      <Link>Source\ReferenceLayoutApplyPlan.cs</Link>
     </Compile>
     <Compile Include="..\..\src\ArcMapAI\ChatImageAttachment.cs">
       <Link>Source\ChatImageAttachment.cs</Link>

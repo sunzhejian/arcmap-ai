@@ -53,6 +53,8 @@ namespace ArcMapAI
         public string Label { get; set; }
         public bool HasBreakValue { get; set; }
         public double BreakValue { get; set; }
+        public string NativeClassId { get; set; }
+        public string NativePayload { get; set; }
 
         public ReferenceStyleSymbolPlan()
         {
@@ -69,6 +71,9 @@ namespace ArcMapAI
         public string ClassName { get; set; }
         public string Expression { get; set; }
         public string Field { get; set; }
+        public string WhereClause { get; set; }
+        public string NativeClassId { get; set; }
+        public string NativePayload { get; set; }
         public double FontSize { get; set; }
         public string Color { get; set; }
 
@@ -193,7 +198,9 @@ namespace ArcMapAI
                             Color = NormalizeColor(JsonUtil.String(row, "color", "")),
                             OutlineColor = NormalizeColor(JsonUtil.String(row, "outline_color", "")),
                             Value = JsonUtil.String(row, "value", ""),
-                            Label = JsonUtil.String(row, "label", "")
+                            Label = JsonUtil.String(row, "label", ""),
+                            NativeClassId = JsonUtil.String(row, "native_class_id", ""),
+                            NativePayload = JsonUtil.String(row, "native_payload", "")
                         };
                         symbol.HasOutlineWidth = row.ContainsKey("outline_width");
                         symbol.OutlineWidth = Double(row, "outline_width", 0.4);
@@ -203,10 +210,13 @@ namespace ArcMapAI
                         symbol.BreakValue = Double(row, "break_value", 0);
                         plan.Symbols.Add(symbol);
                         plan.Steps.Add(Step("symbol", plan.TargetLayer + " / " + symbol.Value,
-                            String.IsNullOrEmpty(symbol.Color) ? "unsupported" : "pending",
+                            String.IsNullOrEmpty(symbol.Color) && String.IsNullOrEmpty(symbol.NativePayload)
+                                ? "unsupported" : "pending",
                             "color=" + symbol.Color + "；size=" + (symbol.HasSize
-                                ? symbol.Size.ToString(CultureInfo.InvariantCulture) : "未提供"),
-                            String.IsNullOrEmpty(symbol.Color) ? "参考颜色为空或无法解析，不臆测颜色。" : "随 renderer 一起写入。"));
+                                ? symbol.Size.ToString(CultureInfo.InvariantCulture) : "未提供") +
+                                (String.IsNullOrEmpty(symbol.NativePayload) ? "" : "；原生符号载荷"),
+                            String.IsNullOrEmpty(symbol.Color) && String.IsNullOrEmpty(symbol.NativePayload)
+                                ? "参考颜色为空或无法解析，不臆测颜色。" : "随 renderer 一起写入。"));
                     }
                     if (symbols.Count > MaximumSymbols)
                         plan.Steps.Add(Step("limitation", plan.TargetLayer, "unsupported",
@@ -226,6 +236,9 @@ namespace ArcMapAI
                     ClassName = JsonUtil.String(row, "class_name", ""),
                     Expression = JsonUtil.String(row, "expression", ""),
                     Field = JsonUtil.String(row, "field", ""),
+                    WhereClause = JsonUtil.String(row, "where_clause", ""),
+                    NativeClassId = JsonUtil.String(row, "native_class_id", ""),
+                    NativePayload = JsonUtil.String(row, "native_payload", ""),
                     FontSize = Double(row, "font_size", 10),
                     Color = NormalizeColor(JsonUtil.String(row, "color", ""))
                 };
