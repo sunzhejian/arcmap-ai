@@ -78,6 +78,15 @@
     <Compile Include="..\..\src\ArcMapAI\ToolExecutionTrace.cs">
       <Link>Source\ToolExecutionTrace.cs</Link>
     </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ToolExecutionMonitor.cs">
+      <Link>Source\ToolExecutionMonitor.cs</Link>
+    </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ToolPerformanceStats.cs">
+      <Link>Source\ToolPerformanceStats.cs</Link>
+    </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ReferenceSnapshotCache.cs">
+      <Link>Source\ReferenceSnapshotCache.cs</Link>
+    </Compile>
     <Compile Include="..\..\src\ArcMapAI\ReferenceStyleModel.cs">
       <Link>Source\ReferenceStyleModel.cs</Link>
     </Compile>

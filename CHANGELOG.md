@@ -2,6 +2,31 @@
 
 本项目的所有重要变更记录在此。版本号遵循语义化版本，Git 标签使用 `v` 前缀。
 
+## [0.14.3] - 2026-11-09
+
+### Performance
+
+- 新增只读参考快照缓存：按完整路径、文件大小和 UTC 写入时刻签名，5 分钟 TTL、最多 4 份；同一参考 MXD 的重复 `inspect_mxd_style` / `apply_reference_layout` 不再反复打开文档和生成原生载荷。文件一旦变化立即失效，不返回陈旧样式。
+- `apply_reference_layer_style` 新增 `refresh` 参数：连续写入多个图层时可对前面的调用传 `refresh=false`，最后一次写入或 `apply_reference_layout` 统一刷新，避免每层全量重绘。复刻协议与外部脚本已同步使用。
+- 工具执行统计改为内存滚动记录，逐条磁盘日志改为仅记录慢调用/失败调用；`/health` 返回总数、失败数、成功率、均值、P95、最大值和最近调用。
+- 外部 MCP / 本地桥调用统一发布到 Agent 面板，显示命令序号、工具名、关键参数、状态、来源和真实耗时；`/health` 调用不污染面板轨迹。工具名与状态为 done/failed，重复护栏仍显示 blocked。
+- 布局元素自定义标记改为在所有 `UpdateElement / FitToBounds` 操作之后重新写入，修复部分图例标记丢失导致重复执行只替换 4/6 个元素的问题。
+
+### Verification
+
+- 同一台机器同组实机测量：10 次参考 MXD 解析均值 650.22 ms → 140.92 ms（首次冷启动 1129.28 ms，随后 9 次缓存命中约 31.1 ms/次）；缓存命中 15 次、失效 0 次。
+- 七图层连续写入均值 433.43 ms/次 → 61.74 ms/次（下降 85.8%）；布局首次写入 3294.83 ms → 1260.31 ms（下降 61.7%）；完整 44 条复刻命令合计 18772.6 ms → 7858.0 ms（下降 58.1%）。
+- 连续 3 次布局写入替换次数 `[0, 6, 6]`，布局元素数始终为 7，无副本累积；最终 44 条复刻命令全部 done，7 图层与 7 布局元素逐项一致，0 failed / 0 unsupported。
+- 外部工具桥计数 152，Agent 面板 RichEdit 实测可见 152 条“外部工具执行记录”；`/health` 成功率 100%。
+- 核心断言 405 项、MCP 30 工具发现、模拟桥 9 次调用、安装器 6 项测试通过；参考与基准 MXD 的 SHA256 前后一致，当前 MXD 未保存。
+- 最终安装包 SHA256 `ab6b7a04ed2cbaca8f4fbc6ce3a1b9d42f0ed8ec5849bc0f865cdb8369ede954`。
+- 新增 `mcp/performance_test.py`、`tools/make_performance_report.py`、`tools/check_external_trace_ui.py`、`tools/inspect_arcmap_windows.py`；报告位于 `dist/v0143-performance-report.html`、`dist/v0143-performance-comparison.csv` 与 `dist/v0143-sh-replication-report.html`。
+
+### Known limitations
+
+- 重复布局写入平均仍需约 2791.62 ms，是后续主要优化候选；布局首次写入已明显快于基线。
+- 未做像素级视觉差异核验、未导出成图、未执行 30 分钟长稳测试；属性/布局回读闭环不等于所有 MXD 的通用视觉一致性保证。
+
 ## [0.14.2] - 2026-11-09
 
 ### Added

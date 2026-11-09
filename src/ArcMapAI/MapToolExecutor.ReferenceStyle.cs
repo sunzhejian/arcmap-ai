@@ -123,7 +123,8 @@ namespace ArcMapAI
                 }
             }
 
-            RefreshDocument(document);
+            if (plan.Refresh)
+                RefreshDocument(document);
             return BuildApplyResult(plan, layer, rendererApplied);
         }
 
@@ -152,6 +153,7 @@ namespace ArcMapAI
                 { "layer", layer.Name },
                 { "reference_layer", plan.ReferenceLayerName },
                 { "renderer_applied", rendererApplied },
+                { "deferred_refresh", !plan.Refresh },
                 { "applied", applied },
                 { "failed", failed },
                 { "unsupported", unsupported },

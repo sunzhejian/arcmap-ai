@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
@@ -48,7 +49,31 @@ namespace ArcMapAI
 
         public object Execute(string tool, IDictionary<string, object> args)
         {
-            AppLog.Info("tool-call", tool);
+            // Keep per-call accounting in memory. Writing one synchronous log
+            // line to disk for every tool call was measurable UI-thread I/O.
+            Stopwatch watch = Stopwatch.StartNew();
+            bool ok = false;
+            try
+            {
+                object result = ExecuteCore(tool, args);
+                ok = true;
+                return result;
+            }
+            finally
+            {
+                watch.Stop();
+                double elapsed = watch.Elapsed.TotalMilliseconds;
+                ToolPerformanceStats.Record(tool, elapsed, ok);
+                if (!ok || elapsed >= ToolPerformanceStats.SlowCallMilliseconds)
+                {
+                    AppLog.Info("tool", tool + " ok=" + ok + " " +
+                        elapsed.ToString("0.0", CultureInfo.InvariantCulture) + "ms");
+                }
+            }
+        }
+
+        private object ExecuteCore(string tool, IDictionary<string, object> args)
+        {
             IMxDocument document = FileTools.RunsWithoutDocument(tool) ? null : RequireDocument();
             switch (tool)
             {

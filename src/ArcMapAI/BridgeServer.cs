@@ -119,7 +119,8 @@ namespace ArcMapAI
             string path = request.Url.AbsolutePath.Trim('/');
             if (request.HttpMethod == "GET" && path == "health")
             {
-                object info = ExecuteOnUi("get_map_info", new Dictionary<string, object>());
+                object info = ExecuteOnUi("get_map_info",
+                    new Dictionary<string, object>(), false);
                 WriteResponse(context.Response, 200, new Dictionary<string, object>
                 {
                     { "ok", true },
@@ -129,7 +130,10 @@ namespace ArcMapAI
                     { "started_at_utc", _startedUtc.ToString("o") },
                     { "uptime_seconds", (int)(DateTime.UtcNow - _startedUtc).TotalSeconds },
                     { "process_id", Process.GetCurrentProcess().Id },
-                    { "arcmap", info }
+                    { "arcmap", info },
+                    { "performance", ToolPerformanceStats.Snapshot() },
+                    { "reference_cache", ReferenceSnapshotCache.Stats() },
+                    { "external_tool_calls", ToolExecutionMonitor.Sequence }
                 });
                 return;
             }
@@ -164,13 +168,42 @@ namespace ArcMapAI
 
         private object ExecuteOnUi(string tool, IDictionary<string, object> args)
         {
+            return ExecuteOnUi(tool, args, true);
+        }
+
+        private object ExecuteOnUi(string tool, IDictionary<string, object> args,
+            bool publishTrace)
+        {
             object result = null;
             Exception failure = null;
+            string error = "";
+            bool ok = false;
+            Stopwatch watch = Stopwatch.StartNew();
             _dispatcher.Invoke(new MethodInvoker(delegate
             {
-                try { result = new MapToolExecutor().Execute(tool, args); }
-                catch (Exception ex) { failure = ex; }
+                try
+                {
+                    result = new MapToolExecutor().Execute(tool, args);
+                    ok = true;
+                }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                    error = ex.GetBaseException().Message +
+                        (ex.Data.Contains("ArcMapAI.Stage")
+                            ? " [阶段: " + ex.Data["ArcMapAI.Stage"] + "]" : "");
+                }
             }));
+            watch.Stop();
+            if (publishTrace)
+            {
+                try
+                {
+                    ToolExecutionMonitor.PublishExternal(tool, JsonUtil.Serialize(args),
+                        ok, error, result, watch.Elapsed.TotalMilliseconds);
+                }
+                catch (Exception ex) { AppLog.Error("external-tool-trace-publish", ex); }
+            }
             if (failure != null)
                 throw failure;
             return result;

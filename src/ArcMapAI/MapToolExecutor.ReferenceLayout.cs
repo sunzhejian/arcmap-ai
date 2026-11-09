@@ -27,7 +27,9 @@ namespace ArcMapAI
         {
             string referencePath = MxdStyleReader.ValidateReferencePath(
                 JsonUtil.String(args, "reference_path", ""));
-            ReferenceStyleSnapshot snapshot = MxdStyleReader.ReadReferenceSnapshot(referencePath);
+            bool cacheHit;
+            ReferenceStyleSnapshot snapshot = MxdStyleReader.ReadReferenceSnapshot(
+                referencePath, out cacheHit);
             ReferenceLayoutApplyPlan plan = ReferenceLayoutApplyPlan.FromSnapshot(snapshot, referencePath);
             plan.SwitchToLayout = JsonUtil.Bool(args, "switch_to_layout", false);
 
@@ -70,7 +72,7 @@ namespace ArcMapAI
                 document.ActiveView = pageView;
             try { pageView.Refresh(); } catch { }
             RefreshDocument(document);
-            return BuildLayoutApplyResult(plan, removed);
+            return BuildLayoutApplyResult(plan, removed, cacheHit);
         }
 
         private static void VerifyPageSize(IPageLayout pageLayout, ReferenceLayoutApplyPlan plan)
@@ -167,14 +169,7 @@ namespace ArcMapAI
                 textElement.Text = item.Text;
             }
             ApplyElementGeometry(element, item);
-            IElementProperties properties = element as IElementProperties;
-            if (properties != null && !String.IsNullOrEmpty(item.Name))
-                properties.Name = item.Name;
-            IElementProperties2 properties2 = element as IElementProperties2;
-            if (properties2 == null)
-                throw new NotSupportedException("布局元素不支持 CustomProperty，无法保证重复执行不产生副本。");
-            properties2.CustomProperty = ReplicaElementMarker;
-            properties2.AutoTransform = false;
+            TagReplicaElement(element, item.Name);
             try { element.Activate(pageView.ScreenDisplay); } catch { }
             container.AddElement(element, 0);
             // Legends recalculate their own bounds when activated and inserted.
@@ -211,6 +206,10 @@ namespace ArcMapAI
                     actual = element.Geometry == null ? null : element.Geometry.Envelope;
                 }
             }
+            // Some ArcObjects elements replace their property bag during
+            // UpdateElement/FitToBounds. Reapply the idempotence marker last;
+            // do not call UpdateElement again after this point.
+            TagReplicaElement(element, item.Name);
             if (item.HasBounds && !BoundsMatch(actual, item))
                 throw new InvalidOperationException("布局元素边界回读与参考不一致。");
             return item.ElementType + "；name=" + item.Name +
@@ -329,6 +328,18 @@ namespace ArcMapAI
             }
         }
 
+        private static void TagReplicaElement(IElement element, string name)
+        {
+            IElementProperties properties = element as IElementProperties;
+            if (properties != null && !String.IsNullOrEmpty(name))
+                properties.Name = name;
+            IElementProperties2 properties2 = element as IElementProperties2;
+            if (properties2 == null)
+                throw new NotSupportedException("布局元素不支持 CustomProperty，无法保证重复执行不产生副本。");
+            properties2.CustomProperty = ReplicaElementMarker;
+            properties2.AutoTransform = false;
+        }
+
         private static void MarkStep(ReferenceStyleApplyStep step, string status,
             string actualValue, string reason)
         {
@@ -338,7 +349,8 @@ namespace ArcMapAI
                 step.Reason = reason;
         }
 
-        private static object BuildLayoutApplyResult(ReferenceLayoutApplyPlan plan, int removed)
+        private static object BuildLayoutApplyResult(ReferenceLayoutApplyPlan plan,
+            int removed, bool cacheHit)
         {
             int applied = 0;
             int verified = 0;
@@ -362,6 +374,8 @@ namespace ArcMapAI
             return new Dictionary<string, object>
             {
                 { "reference_path", plan.ReferencePath },
+                { "reference_cache_hit", cacheHit },
+                { "reference_cache", ReferenceSnapshotCache.Stats() },
                 { "layout_element_count", plan.Elements.Count },
                 { "replaced_previous_elements", removed },
                 { "applied", applied },

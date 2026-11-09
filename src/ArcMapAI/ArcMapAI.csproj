@@ -93,6 +93,9 @@
     <Compile Include="ExportGeometry.cs" />
     <Compile Include="ToolCallGuard.cs" />
     <Compile Include="ToolExecutionTrace.cs" />
+    <Compile Include="ToolExecutionMonitor.cs" />
+    <Compile Include="ToolPerformanceStats.cs" />
+    <Compile Include="ReferenceSnapshotCache.cs" />
     <Compile Include="ArcObjectPayload.cs" />
     <Compile Include="ReferenceStyleModel.cs" />
     <Compile Include="ReferenceStyleChecklist.cs" />

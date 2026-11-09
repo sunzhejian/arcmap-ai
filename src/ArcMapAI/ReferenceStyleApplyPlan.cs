@@ -99,6 +99,7 @@ namespace ArcMapAI
         public bool HasTransparency { get; set; }
         public int Transparency { get; set; }
         public bool ApplyLabels { get; set; }
+        public bool Refresh { get; set; }
         public bool HasMinimumBreak { get; set; }
         public double MinimumBreak { get; set; }
         public List<ReferenceStyleSymbolPlan> Symbols { get; set; }
@@ -115,6 +116,7 @@ namespace ArcMapAI
             Labels = new List<ReferenceStyleLabelPlan>();
             Steps = new List<ReferenceStyleApplyStep>();
             ApplyLabels = true;
+            Refresh = true;
         }
 
         public static ReferenceStyleApplyPlan Parse(IDictionary<string, object> args)
@@ -141,6 +143,9 @@ namespace ArcMapAI
             if (String.IsNullOrEmpty(plan.TargetLayer))
                 throw new ArgumentException("layer_style 缺少图层名称，请显式提供 layer 参数。");
             plan.ApplyLabels = JsonUtil.Bool(args, "apply_labels", true);
+            // A multi-layer replication may defer the expensive full redraw;
+            // the caller must set refresh=true on the last write in the batch.
+            plan.Refresh = JsonUtil.Bool(args, "refresh", true);
 
             if (style.ContainsKey("visible"))
             {
@@ -260,7 +265,7 @@ namespace ArcMapAI
                     plan.Steps.Add(Step("label", target, "pending",
                         "field=" + label.Field + "；font_size=" +
                         label.FontSize.ToString(CultureInfo.InvariantCulture) + "；color=" + label.Color,
-                        "先核对字段存在，再设置标注并清空 WhereClause。"));
+                        "先核对字段存在，再按参考恢复标注并验证 WhereClause。"));
             }
             return plan;
         }

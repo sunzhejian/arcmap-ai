@@ -26,7 +26,10 @@ namespace CoreTests
                 TestReferenceStyleChecklist();
                 TestReferenceStyleApplyPlan();
                 TestReferenceLayoutApplyPlan();
+                TestReferenceSnapshotCache();
+                TestToolPerformanceStats();
                 TestToolExecutionTrace();
+                TestToolExecutionMonitor();
                 TestToolCatalogCache();
                 TestCommandSuggestionLayout();
                 TestConversationMemory();
@@ -120,6 +123,8 @@ namespace CoreTests
                 Assert(prompt.Contains("apply_reference_layout") &&
                     prompt.Contains("get_layout_style"),
                     "复刻协议必须包含参考布局应用与布局回读工具");
+                Assert(prompt.Contains("refresh=false"),
+                    "复刻协议应允许连续图层写入延迟刷新");
                 Assert(prompt.Contains("inspect_mxd") && prompt.Contains("read_text_file") &&
                     prompt.Contains("add_feature_layer"), "复刻协议缺少参考读取工具");
                 Assert(prompt.Contains("done / failed / unsupported"),
@@ -516,10 +521,13 @@ namespace CoreTests
             {
                 { "layer_style", style },
                 { "layer", "0" },
-                { "apply_labels", false }
+                { "apply_labels", false },
+                { "refresh", false }
             };
             ReferenceStyleApplyPlan overridden = ReferenceStyleApplyPlan.Parse(overrideArgs);
             Assert(overridden.TargetLayer == "0", "layer 参数应覆盖目标图层");
+            Assert(plan.Refresh, "单独应用图层时默认应立即刷新");
+            Assert(!overridden.Refresh, "连续图层写入时应允许延迟刷新");
             ReferenceStyleApplyStep labelStep = Array.Find(overridden.Steps.ToArray(),
                 delegate(ReferenceStyleApplyStep s) { return s.Category == "label"; });
             Assert(labelStep != null && labelStep.Status == "unsupported",
@@ -755,6 +763,105 @@ namespace CoreTests
                 "参数预览必须受长度上限约束");
             Assert(ToolExecutionTrace.CompactArguments("not-json") == "<参数 JSON 无效>",
                 "无效参数 JSON 必须如实报告");
+            Pass();
+        }
+
+        private static void TestReferenceSnapshotCache()
+        {
+            ReferenceSnapshotCache.Reset();
+            string directory = Path.Combine(Path.GetTempPath(),
+                "ArcMapAI-cache-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, "reference.mxd");
+            try
+            {
+                File.WriteAllText(path, "first");
+                ReferenceStyleSnapshot first = new ReferenceStyleSnapshot { Path = path };
+                bool hit;
+                ReferenceStyleSnapshot loaded = ReferenceSnapshotCache.GetOrCreate(
+                    path, delegate { return first; }, out hit);
+                Assert(!hit && Object.ReferenceEquals(loaded, first),
+                    "第一次读取参考快照必须调用工厂且不能命中缓存");
+
+                ReferenceStyleSnapshot cached = ReferenceSnapshotCache.GetOrCreate(
+                    path, delegate { return new ReferenceStyleSnapshot(); }, out hit);
+                Assert(hit && Object.ReferenceEquals(cached, first),
+                    "文件未变化时必须复用同一份只读快照");
+
+                File.WriteAllText(path, "changed with a different length");
+                File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(2));
+                ReferenceStyleSnapshot second = new ReferenceStyleSnapshot { Path = path };
+                ReferenceStyleSnapshot refreshed = ReferenceSnapshotCache.GetOrCreate(
+                    path, delegate { return second; }, out hit);
+                Assert(!hit && Object.ReferenceEquals(refreshed, second),
+                    "参考文件大小或修改时间变化后必须重新读取，不能返回陈旧快照");
+
+                Dictionary<string, object> stats = ReferenceSnapshotCache.Stats();
+                Assert(Convert.ToInt64(stats["hits"]) == 1,
+                    "缓存命中统计应为 1");
+                Assert(Convert.ToInt64(stats["misses"]) == 2,
+                    "缓存未命中统计应为 2");
+                Assert(Convert.ToInt64(stats["invalidated"]) >= 1,
+                    "文件签名变化必须记为失效");
+                Assert(Convert.ToInt32(stats["max_entries"]) == 4,
+                    "缓存条目上限应为 4");
+            }
+            finally
+            {
+                ReferenceSnapshotCache.Reset();
+                try { Directory.Delete(directory, true); } catch { }
+            }
+            Pass();
+        }
+
+        private static void TestToolPerformanceStats()
+        {
+            ToolPerformanceStats.Reset();
+            ToolPerformanceStats.Record("get_map_info", 10, true);
+            ToolPerformanceStats.Record("apply_reference_layout", 600, false);
+            ToolPerformanceStats.Record("get_layer_style", 30, true);
+            Dictionary<string, object> stats = ToolPerformanceStats.Snapshot();
+            Assert(Convert.ToInt64(stats["calls"]) == 3, "工具调用总数应为 3");
+            Assert(Convert.ToInt64(stats["failures"]) == 1, "失败工具数应为 1");
+            Assert(Convert.ToInt64(stats["slow_calls"]) == 1, "超过 500 ms 的慢调用应为 1");
+            Assert(Convert.ToDouble(stats["p95_ms"]) == 600, "三项样本的 P95 应为 600 ms");
+            Assert(Convert.ToDouble(stats["max_ms"]) == 600, "最大耗时应为 600 ms");
+            Assert(Convert.ToDouble(stats["mean_ms"]) > 213 &&
+                Convert.ToDouble(stats["mean_ms"]) < 214, "平均耗时应约为 213.33 ms");
+            Assert(Convert.ToString(stats["last_tool"]) == "get_layer_style",
+                "最后调用工具名错误");
+            List<object> recent = (List<object>)stats["recent_calls"];
+            Assert(recent.Count == 3, "最近调用应保留 3 项");
+            ToolPerformanceStats.Reset();
+            Dictionary<string, object> empty = ToolPerformanceStats.Snapshot();
+            Assert(Convert.ToInt64(empty["calls"]) == 0, "重置后统计必须清零");
+            Pass();
+        }
+
+        private static void TestToolExecutionMonitor()
+        {
+            ToolExecutionMonitor.ResetSequence();
+            List<ToolExecutionTraceEntry> received = new List<ToolExecutionTraceEntry>();
+            using (ToolExecutionMonitor.Subscribe(
+                delegate(ToolExecutionTraceEntry entry) { received.Add(entry); }))
+            {
+                ToolExecutionMonitor.PublishExternal("get_map_info", "{}", true, "",
+                    new Dictionary<string, object> { { "document", "demo.mxd" } }, 12.5);
+                ToolExecutionMonitor.PublishExternal("bad_tool", "{}", false,
+                    "工具失败", null, 7.0);
+            }
+            Assert(received.Count == 2, "订阅者应收到两条外部 MCP 工具记录");
+            Assert(received[0].Status == "done" && received[0].Source == "MCP" &&
+                received[0].Index == 1 && received[0].ElapsedMs == 12.5,
+                "成功 MCP 记录应包含 done、来源、序号和真实耗时");
+            Assert(received[1].Status == "failed", "失败的 MCP 命令必须显示 failed");
+            string formatted = ToolExecutionTrace.FormatExternal(received[0]);
+            Assert(formatted.Contains("命令 #1") && formatted.Contains("get_map_info") &&
+                formatted.Contains("MCP") && formatted.Contains("12.5 ms"),
+                "外部命令格式必须显示序号、工具名、来源与耗时");
+            ToolExecutionMonitor.PublishExternal("get_map_info", "{}", true, "",
+                new Dictionary<string, object>(), 3.0);
+            Assert(received.Count == 2, "订阅释放后不应继续收到工具记录");
             Pass();
         }
 

@@ -14,7 +14,8 @@
 - **全方位复刻**：输入 `/ai` 选择“全方位复刻”，或点击命令栏“复刻”按钮，可直接选择/粘贴参考截图、MXD、文本、表格或空间数据。插件会注入严格的复刻流程，模型连续执行参考读取、地图核对、图层/配色/标注/布局复刻和结果核验；`.mxd` 参考优先通过 `inspect_mxd_style` 只读提取 renderer、符号颜色与尺寸、标注、透明度和布局参数并生成结构化复刻清单；执行阶段用 `apply_reference_layer_style` 按参考逐项写入、用 `get_layer_style` 回读比对，最终逐项汇报 `done / failed / unsupported`；不会自动切换文档、删除文件或覆盖导出。
 - **地图渲染与标注**：支持为栅格设置内置或自定义色带、拉伸方式和波段，为矢量图层设置填充、描边、线宽、点大小和透明度，并按字段开启标注。还支持数值字段的等间距/分位数分级配色，以及分类字段的唯一值配色。更改只作用于当前 MXD 显示，不改源数据。
 - **布局整饰**：可向当前 PageLayout 添加标题、图例、比例尺、指北针和数据来源，并切换到布局视图；重跑会替换同名 ArcMapAI 元素，不会删除其他版面内容。
-- **高保真复刻**：参考 MXD 只读提取原生符号、标注类、过滤条件和布局元素；按参考原值写入当前文档后，用同一套读取逻辑回读逐项核验。Agent 面板显示命令序号、工具名、关键参数及 done / failed / blocked 结果，外部脚本可保存完整命令轨迹。
+- **高保真复刻**：参考 MXD 只读提取原生符号、标注类、过滤条件和布局元素；按参考原值写入当前文档后，用同一套读取逻辑回读逐项核验。Agent 面板显示命令序号、工具名、关键参数及 done / failed / blocked 结果，外部 MCP/本地桥命令也会实时显示在面板中，外部脚本可保存完整命令轨迹。
+- **运行性能与可观测性**：参考快照按文件签名缓存；连续图层写入可延迟刷新到最后一轮；工具耗时与失败率在内存滚动统计并可从 `/health` 读取。逐条磁盘日志仅保留慢调用/失败调用，减少 UI 线程 I/O。
 - **指令集与自适应排序**：输入 `/ai` 时，GIS 指令会在输入框上方直接展开；支持继续输入筛选、↑↓ 选择、Enter/Tab 填入，也可以直接用鼠标点击，`Ctrl+/` 可随时打开。会选择过的快捷指令累计使用次数，默认按高频优先排序；可切换为 A–Z 首字母排序。选中指令只会填入输入框，不会自动调用模型。
 - **内置制图准则**：组合 Esri 五项制图设计原则、ColorBrewer 配色规则和 USGS US Topo 地图要素规范。AI 默认按“有序数据用顺序色带、发散数据用发散色带、分类数据用定性色带、分级优先 3–7 级、主题优先于底图、成图检查标题/图例/比例尺/来源/坐标系”执行，并可通过 `get_cartography_guidelines` 获取完整检查表。
 - **快捷输入**：输入框按 `Enter` 直接发送，`Shift+Enter` 换行；指令候选展开时，`Enter` 只负责填入当前指令，不会误发送。候选框顶部可向上拖动扩大，高度会自动保存。Agent 不设工具调用轮数上限，可持续执行直到任务完成或用户取消。
@@ -32,7 +33,7 @@
 | `list_layers` | 图层树、类型、可见性和稳定 path |
 | `get_layer_fields` | 字段名、别名和类型 |
 | `get_layer_style` | 只读读取当前文档图层真实样式（renderer、符号、标注、透明度、可见性），用于复刻后回读核验 |
-| `apply_reference_layer_style` | 把 `inspect_mxd_style` 的单个图层样式对象写入当前文档对应图层，逐项返回 applied/failed/unsupported |
+| `apply_reference_layer_style` | 把 `inspect_mxd_style` 的单个图层样式对象写入当前文档对应图层，逐项返回 applied/failed/unsupported；批量写入可用 `refresh=false` 延迟重绘 |
 | `get_layout_style` | 只读读取当前内存 PageLayout 的页面、元素类型/边界/文字/比例和地图关联 |
 | `apply_reference_layout` | 按参考 MXD 原生布局载荷恢复主图框边界/比例及标题、重复图例、指北针、比例尺，并重新关联当前地图 |
 | `zoom_to_layer` | 缩放到指定图层 |
@@ -124,8 +125,15 @@ python install.py rollback
 
 运行诊断：
 
-- 桥健康接口：`GET http://127.0.0.1:<port>/health`，返回插件版本、工具数、运行时长和地图状态。
-- 日志：`%LOCALAPPDATA%\ArcMapAI\logs\arcmap-ai.log`，按 1 MB 自动轮转，最多保留 3 份。
+- 桥健康接口：`GET http://127.0.0.1:<port>/health`，返回插件版本、工具数、运行时长、地图状态、工具性能统计、参考缓存命中与外部工具调用计数。
+- 日志：`%LOCALAPPDATA%\ArcMapAI\logs\arcmap-ai.log`，按 1 MB 自动轮转，最多保留 3 份；只记录慢调用/失败调用和错误，不再为每次普通工具调用同步写盘。
+- 实机性能与命令轨迹：
+  ```powershell
+  mcp\.venv\Scripts\python.exe mcp\performance_test.py --label perf --defer-refresh --layout-repeats 3
+  mcp\.venv\Scripts\python.exe mcp\replicate_sh_result.py --apply
+  python tools\make_performance_report.py
+  ```
+  性能脚本只改当前内存文档；关闭 ArcMap 时选择“不保存”即可保持磁盘 MXD 不变。
 
 ## 配置模型
 

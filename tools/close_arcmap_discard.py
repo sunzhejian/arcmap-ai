@@ -49,7 +49,8 @@ def dialog_candidates():
         except Exception:
             continue
         texts = [text for _, text in buttons]
-        has_yes = any("是" in text or text.startswith("Yes") for text in texts)
+        normalized = [text.replace("&", "").strip().lower() for text in texts]
+        has_yes = any("是" in text or value in {"yes", "y"} for text, value in zip(texts, normalized))
         if has_yes or (class_name == "#32770" and
                        ("ArcMap" in title or "保存" in title or "Save" in title)):
             yield hwnd, title, buttons
@@ -58,9 +59,13 @@ def dialog_candidates():
 def click_discard(dialog):
     hwnd, title, buttons = dialog
     for button, text in buttons:
-        if "否" in text or text.startswith("No"):
+        normalized = text.replace("&", "").strip().lower()
+        if "否" in text or normalized in {"no", "n"}:
             try:
-                win32gui.SetForegroundWindow(hwnd)
+                try:
+                    win32gui.SetForegroundWindow(hwnd)
+                except Exception:
+                    pass
                 win32gui.SendMessage(button, win32con.BM_CLICK, 0, 0)
                 return f"button:{text!r}"
             except Exception as exc:

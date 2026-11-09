@@ -9,10 +9,13 @@ namespace ArcMapAI
     // calls which reached the executor or were explicitly rejected by a guard.
     internal sealed class ToolExecutionTraceEntry
     {
+        public int Index { get; set; }
         public string Tool { get; set; }
         public string ArgumentsJson { get; set; }
         public string Status { get; set; }
         public string Summary { get; set; }
+        public double ElapsedMs { get; set; }
+        public string Source { get; set; }
     }
 
     internal static class ToolExecutionTrace
@@ -46,15 +49,26 @@ namespace ArcMapAI
                 Tool = tool ?? "",
                 ArgumentsJson = CompactArguments(argumentsJson),
                 Status = status,
-                Summary = Limit(summary, MaximumPreviewLength)
+                Summary = Limit(summary, MaximumPreviewLength),
+                ElapsedMs = 0,
+                Source = "Agent"
             };
         }
 
         public static string Format(int index, ToolExecutionTraceEntry entry)
         {
+            string timing = entry.ElapsedMs > 0
+                ? " · " + entry.ElapsedMs.ToString("0.0", CultureInfo.InvariantCulture) + " ms"
+                : "";
+            string source = String.IsNullOrEmpty(entry.Source) ? "Agent" : entry.Source;
             return "命令 #" + index.ToString(CultureInfo.InvariantCulture) + " · " +
-                entry.Status + "\n" + entry.Tool + " " + entry.ArgumentsJson +
-                "\n→ " + entry.Summary;
+                entry.Status + " · " + source + timing + "\n" +
+                entry.Tool + " " + entry.ArgumentsJson + "\n→ " + entry.Summary;
+        }
+
+        public static string FormatExternal(ToolExecutionTraceEntry entry)
+        {
+            return Format(entry.Index > 0 ? entry.Index : 1, entry);
         }
 
         public static string CompactArguments(string json)
@@ -107,7 +121,9 @@ namespace ArcMapAI
                 return "执行完成";
             List<string> values = new List<string>();
             foreach (string key in new[] { "layer", "applied", "failed", "unsupported",
-                "verified", "layout_element_count", "document", "checklist_count",
+                "verified", "layout_element_count", "document", "active_view", "map_name",
+                "plugin_version", "checklist_count", "reference_cache_hit",
+                "deferred_refresh", "replaced_previous_elements",
                 "output_path", "selected_features" })
             {
                 object value;

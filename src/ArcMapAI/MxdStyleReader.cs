@@ -24,7 +24,8 @@ namespace ArcMapAI
         public static object InspectMxdStyle(IDictionary<string, object> args)
         {
             string path = ValidateReferencePath(JsonUtil.String(args, "path", ""));
-            ReferenceStyleSnapshot snapshot = ReadReferenceSnapshot(path);
+            bool cacheHit;
+            ReferenceStyleSnapshot snapshot = ReadReferenceSnapshot(path, out cacheHit);
             List<ReplicationChecklistItem> checklist = ReferenceStyleChecklist.Build(snapshot);
             List<object> checklistRows = new List<object>();
             foreach (ReplicationChecklistItem item in checklist)
@@ -34,6 +35,8 @@ namespace ArcMapAI
             result["checklist"] = checklistRows;
             result["current_document_modified"] = false;
             result["reference_file_modified"] = false;
+            result["reference_cache_hit"] = cacheHit;
+            result["reference_cache"] = ReferenceSnapshotCache.Stats();
             return result;
         }
 
@@ -55,6 +58,20 @@ namespace ArcMapAI
         }
 
         public static ReferenceStyleSnapshot ReadReferenceSnapshot(string path)
+        {
+            bool cacheHit;
+            return ReadReferenceSnapshot(path, out cacheHit);
+        }
+
+        public static ReferenceStyleSnapshot ReadReferenceSnapshot(string path,
+            out bool cacheHit)
+        {
+            string checkedPath = ValidateReferencePath(path);
+            return ReferenceSnapshotCache.GetOrCreate(checkedPath,
+                delegate { return OpenReferenceSnapshot(checkedPath); }, out cacheHit);
+        }
+
+        private static ReferenceStyleSnapshot OpenReferenceSnapshot(string path)
         {
             IMapDocument mapDocument = new MapDocumentClass();
             try

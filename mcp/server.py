@@ -137,15 +137,22 @@ def apply_reference_layer_style(
     layer_style: dict[str, Any],
     layer: str = "",
     apply_labels: bool = True,
+    refresh: bool = True,
 ) -> dict[str, Any]:
     """把 inspect_mxd_style 返回的单个图层样式对象应用到当前文档对应图层。
 
     应用可见性、透明度、simple/unique-values/class-breaks renderer 的逐类参考颜色与尺寸、
-    标注；逐项返回 applied/failed/unsupported。只改当前 MXD 显示，不修改源数据与参考文件。
+    原生符号、标注及过滤条件；逐项返回 applied/failed/unsupported。
+    连续写入多个图层时，可对前面的调用传 refresh=False，用最后一次写入或布局工具统一刷新。
+    只改当前 MXD 显示，不修改源数据与参考文件。
     """
     if not isinstance(layer_style, dict) or not layer_style:
         raise ValueError("layer_style 必须是 inspect_mxd_style 返回的单个图层样式对象")
-    payload: dict[str, Any] = {"layer_style": layer_style, "apply_labels": apply_labels}
+    payload: dict[str, Any] = {
+        "layer_style": layer_style,
+        "apply_labels": apply_labels,
+        "refresh": refresh,
+    }
     if layer:
         payload["layer"] = layer
     return _execute("apply_reference_layer_style", payload)

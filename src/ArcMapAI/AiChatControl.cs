@@ -49,6 +49,7 @@ namespace ArcMapAI
         private bool _disposing;
         private System.Windows.Forms.Timer _commandLayoutTimer;
         private CancellationTokenSource _cancellation;
+        private readonly IDisposable _externalToolSubscription;
 
         public AiChatControl()
         {
@@ -61,6 +62,7 @@ namespace ArcMapAI
             BuildUi();
             ResumeLayout(true);
             RestoreConversation();
+            _externalToolSubscription = ToolExecutionMonitor.Subscribe(OnExternalToolExecuted);
         }
 
         private void RestoreConversation()
@@ -1202,8 +1204,30 @@ namespace ArcMapAI
                     try { cancellation.Dispose(); } catch { }
                 }
                 try { _agent.Dispose(); } catch { }
+                if (_externalToolSubscription != null)
+                {
+                    try { _externalToolSubscription.Dispose(); } catch { }
+                }
             }
             base.Dispose(disposing);
+        }
+
+        private void OnExternalToolExecuted(ToolExecutionTraceEntry entry)
+        {
+            if (_disposing || IsDisposed || entry == null)
+                return;
+            if (InvokeRequired)
+            {
+                try
+                {
+                    BeginInvoke(new Action<ToolExecutionTraceEntry>(OnExternalToolExecuted), entry);
+                }
+                catch { }
+                return;
+            }
+            AppendMessage("外部工具执行记录", ToolExecutionTrace.FormatExternal(entry),
+                entry.Status == "done" ? Color.FromArgb(37, 105, 77) :
+                entry.Status == "blocked" ? Color.DimGray : Color.FromArgb(180, 45, 45));
         }
 
         private void AppendMessage(string role, string text, Color color)

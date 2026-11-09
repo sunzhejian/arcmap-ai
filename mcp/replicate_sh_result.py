@@ -105,7 +105,8 @@ def result_summary(result: Any) -> dict[str, Any]:
         "plugin_version", "document", "active_view", "layer_count_including_groups",
         "layer", "layers", "count", "applied", "failed", "unsupported", "verified",
         "renderer_applied", "layout_element_count", "checklist_count",
-        "replaced_previous_elements", "page_width", "page_height", "page_units",
+        "reference_cache_hit", "deferred_refresh", "replaced_previous_elements",
+        "page_width", "page_height", "page_units",
         "source_data_modified", "current_document_saved",
     ):
         if key in result:
@@ -418,12 +419,14 @@ def replicate() -> dict[str, Any]:
     STAGE = "七图层原生样式写入与回读"
     apply_results: dict[str, Any] = {}
     after_styles: dict[str, Any] = {}
-    for layer in ref_layers:
+    for index, layer in enumerate(ref_layers):
         name = layer["name"]
         apply_results[name] = call("apply_reference_layer_style", {
             "layer_style": layer,
             "layer": layer["path"],
             "apply_labels": True,
+            # Defer full redraws; the last layer and the layout tool refresh once.
+            "refresh": index == len(ref_layers) - 1,
         })
         after_styles[name] = call("get_layer_style", {"layer": layer["path"]})
 
