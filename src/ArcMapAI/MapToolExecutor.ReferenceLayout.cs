@@ -30,7 +30,9 @@ namespace ArcMapAI
             bool cacheHit;
             ReferenceStyleSnapshot snapshot = MxdStyleReader.ReadReferenceSnapshot(
                 referencePath, out cacheHit);
-            ReferenceLayoutApplyPlan plan = ReferenceLayoutApplyPlan.FromSnapshot(snapshot, referencePath);
+            bool deduplicateOverlaps = JsonUtil.Bool(args, "deduplicate_overlaps", true);
+            ReferenceLayoutApplyPlan plan = ReferenceLayoutApplyPlan.FromSnapshot(
+                snapshot, referencePath, deduplicateOverlaps);
             plan.SwitchToLayout = JsonUtil.Bool(args, "switch_to_layout", false);
 
             IPageLayout pageLayout = document.PageLayout;
@@ -43,7 +45,17 @@ namespace ArcMapAI
                 throw new InvalidOperationException("布局中没有当前地图的地图框。");
             IActiveView pageView = (IActiveView)pageLayout;
 
-            VerifyPageSize(pageLayout, plan);
+            if (!VerifyPageSize(pageLayout, plan))
+            {
+                // Reference bounds are absolute page coordinates. Applying them
+                // to a different page would bunch elements into one corner.
+                for (int index = 1; index < plan.Steps.Count; index++)
+                {
+                    plan.Steps[index].Status = "unsupported";
+                    plan.Steps[index].Reason = "页面尺寸或单位与参考不一致；已中止全部布局写入，避免坐标错位与重叠。";
+                }
+                return BuildLayoutApplyResult(plan, 0, cacheHit);
+            }
             int removed = RemovePreviousReplicaElements(container);
             foreach (ReferenceLayoutElementPlan item in plan.Elements)
             {
@@ -71,11 +83,16 @@ namespace ArcMapAI
             if (plan.SwitchToLayout && !(document.ActiveView is IPageLayout))
                 document.ActiveView = pageView;
             try { pageView.Refresh(); } catch { }
+            plan.EnforcedGeometryCount = EnforceReplicaGeometry(container, plan);
             RefreshDocument(document);
+            // A full document refresh can make native legend/scale frames
+            // auto-fit once more. Reassert every reference bound afterwards.
+            plan.EnforcedGeometryCount += EnforceReplicaGeometry(container, plan);
+            try { pageView.Refresh(); } catch { }
             return BuildLayoutApplyResult(plan, removed, cacheHit);
         }
 
-        private static void VerifyPageSize(IPageLayout pageLayout, ReferenceLayoutApplyPlan plan)
+        private static bool VerifyPageSize(IPageLayout pageLayout, ReferenceLayoutApplyPlan plan)
         {
             ReferenceStyleApplyStep step = plan.Steps[0];
             double width;
@@ -92,12 +109,13 @@ namespace ArcMapAI
                     "，与参考不一致；未自动换算或缩放，布局元素位置不能视为已准确复刻。";
                 step.ActualValue = width.ToString("0.######", CultureInfo.InvariantCulture) +
                     " × " + height.ToString("0.######", CultureInfo.InvariantCulture) + " " + units;
-                return;
+                return false;
             }
             step.Status = "verified";
             step.ActualValue = width.ToString("0.######", CultureInfo.InvariantCulture) +
                 " × " + height.ToString("0.######", CultureInfo.InvariantCulture) + " " + units;
             step.Reason = "当前页面尺寸与单位已核对，无需修改。";
+            return true;
         }
 
         private static int RemovePreviousReplicaElements(IGraphicsContainer container)
@@ -112,9 +130,10 @@ namespace ArcMapAI
                     continue;
                 try
                 {
-                    if (String.Equals(Convert.ToString(properties.CustomProperty,
-                        CultureInfo.InvariantCulture), ReplicaElementMarker,
-                        StringComparison.Ordinal))
+                    string marker = Convert.ToString(properties.CustomProperty,
+                        CultureInfo.InvariantCulture);
+                    if (marker == ReplicaElementMarker ||
+                        marker.StartsWith(ReplicaElementMarker + "|", StringComparison.Ordinal))
                         matches.Add(element);
                 }
                 catch { }
@@ -169,7 +188,7 @@ namespace ArcMapAI
                 textElement.Text = item.Text;
             }
             ApplyElementGeometry(element, item);
-            TagReplicaElement(element, item.Name);
+            TagReplicaElement(element, item);
             try { element.Activate(pageView.ScreenDisplay); } catch { }
             container.AddElement(element, 0);
             // Legends recalculate their own bounds when activated and inserted.
@@ -209,7 +228,7 @@ namespace ArcMapAI
             // Some ArcObjects elements replace their property bag during
             // UpdateElement/FitToBounds. Reapply the idempotence marker last;
             // do not call UpdateElement again after this point.
-            TagReplicaElement(element, item.Name);
+            TagReplicaElement(element, item);
             if (item.HasBounds && !BoundsMatch(actual, item))
                 throw new InvalidOperationException("布局元素边界回读与参考不一致。");
             return item.ElementType + "；name=" + item.Name +
@@ -284,13 +303,13 @@ namespace ArcMapAI
                 return false;
             try
             {
-                // Keep the reference frame exactly sized while letting native
-                // legend items flow/shrink inside it. Without this ArcMap
-                // auto-resizes the legend frame when layers are re-rendered.
+                // Keep the reference frame exactly sized. AutoFit must stay off:
+                // when surrounding layers are re-rendered, ArcMap otherwise
+                // silently shrinks the last surviving legend's frame.
                 legend.FixedFrame = true;
                 if (legend.SupportsAutoColumns)
                     legend.AutoColumns = true;
-                legend.AutoFit = true;
+                legend.AutoFit = false;
                 return true;
             }
             catch (Exception ex)
@@ -328,16 +347,76 @@ namespace ArcMapAI
             }
         }
 
-        private static void TagReplicaElement(IElement element, string name)
+        private static void TagReplicaElement(IElement element,
+            ReferenceLayoutElementPlan item)
         {
             IElementProperties properties = element as IElementProperties;
-            if (properties != null && !String.IsNullOrEmpty(name))
-                properties.Name = name;
+            if (properties != null && !String.IsNullOrEmpty(item.Name))
+                properties.Name = item.Name;
             IElementProperties2 properties2 = element as IElementProperties2;
             if (properties2 == null)
                 throw new NotSupportedException("布局元素不支持 CustomProperty，无法保证重复执行不产生副本。");
-            properties2.CustomProperty = ReplicaElementMarker;
+            properties2.CustomProperty = ReplicaElementMarker + "|" +
+                item.Index.ToString(CultureInfo.InvariantCulture);
             properties2.AutoTransform = false;
+        }
+
+        private static int EnforceReplicaGeometry(IGraphicsContainer container,
+            ReferenceLayoutApplyPlan plan)
+        {
+            List<IElement> matches = new List<IElement>();
+            container.Reset();
+            IElement element;
+            while ((element = container.Next()) != null)
+            {
+                IElementProperties2 properties = element as IElementProperties2;
+                if (properties == null)
+                    continue;
+                string marker;
+                try
+                {
+                    marker = Convert.ToString(properties.CustomProperty,
+                        CultureInfo.InvariantCulture);
+                }
+                catch { continue; }
+                if (marker != null &&
+                    marker.StartsWith(ReplicaElementMarker + "|", StringComparison.Ordinal))
+                    matches.Add(element);
+            }
+
+            int enforced = 0;
+            foreach (IElement match in matches)
+            {
+                IElementProperties2 properties = match as IElementProperties2;
+                if (properties == null)
+                    continue;
+                string marker = Convert.ToString(properties.CustomProperty,
+                    CultureInfo.InvariantCulture);
+                string rawIndex = marker.Substring(ReplicaElementMarker.Length + 1);
+                int index;
+                if (!int.TryParse(rawIndex, NumberStyles.Integer,
+                    CultureInfo.InvariantCulture, out index))
+                    continue;
+                ReferenceLayoutElementPlan item = plan.Elements.Find(
+                    delegate(ReferenceLayoutElementPlan candidate)
+                    {
+                        return candidate.Index == index;
+                    });
+                if (item == null || !item.HasBounds)
+                    continue;
+                IMapSurroundFrame surroundFrame = match as IMapSurroundFrame;
+                if (surroundFrame != null && surroundFrame.MapSurround is ILegend3)
+                {
+                    ILegend3 legend = (ILegend3)surroundFrame.MapSurround;
+                    try { legend.FixedFrame = true; legend.AutoFit = false; }
+                    catch { }
+                }
+                ApplyElementGeometry(match, item);
+                container.UpdateElement(match);
+                TagReplicaElement(match, item);
+                enforced++;
+            }
+            return enforced;
         }
 
         private static void MarkStep(ReferenceStyleApplyStep step, string status,
@@ -356,6 +435,7 @@ namespace ArcMapAI
             int verified = 0;
             int failed = 0;
             int unsupported = 0;
+            int deduplicated = 0;
             List<object> items = new List<object>();
             foreach (ReferenceStyleApplyStep step in plan.Steps)
             {
@@ -368,6 +448,7 @@ namespace ArcMapAI
                 if (step.Status == "applied") applied++;
                 else if (step.Status == "verified") verified++;
                 else if (step.Status == "failed") failed++;
+                else if (step.Status == "deduplicated") deduplicated++;
                 else unsupported++;
                 items.Add(step.ToDictionary());
             }
@@ -378,6 +459,11 @@ namespace ArcMapAI
                 { "reference_cache", ReferenceSnapshotCache.Stats() },
                 { "layout_element_count", plan.Elements.Count },
                 { "replaced_previous_elements", removed },
+                { "deduplicate_overlaps", plan.DeduplicateOverlaps },
+                { "deduplicated", deduplicated },
+                { "layout_overlaps", plan.OverlapReport.ToDictionary() },
+                { "expected_remaining_collision_count", plan.OverlapReport.RemainingCollisions.Count },
+                { "final_geometry_enforced", plan.EnforcedGeometryCount },
                 { "applied", applied },
                 { "verified", verified },
                 { "failed", failed },
@@ -387,7 +473,7 @@ namespace ArcMapAI
                 { "current_document_saved", false },
                 { "reference_document_modified", false },
                 { "source_data_modified", false },
-                { "note", "保留当前主图框并恢复参考边界/比例；其他元素按原生载荷逐个恢复。failed/unsupported 不得写成完成。" }
+                { "note", "保留当前主图框并恢复参考边界/比例；默认跳过同名高重叠的最下层重复地图环绕元素，保留最上层可见实例，其余元素按原生载荷逐个恢复。页面不一致时不写绝对坐标；完整刷新前后会重设参考边界，但 ArcMap 原生图例仍可能按内容自适应，边界差异由回读报告如实列出。failed/unsupported 不得写成完成。" }
             };
         }
     }

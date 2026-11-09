@@ -96,6 +96,9 @@
     <Compile Include="..\..\src\ArcMapAI\ReferenceStyleApplyPlan.cs">
       <Link>Source\ReferenceStyleApplyPlan.cs</Link>
     </Compile>
+    <Compile Include="..\..\src\ArcMapAI\LayoutOverlapResolver.cs">
+      <Link>Source\LayoutOverlapResolver.cs</Link>
+    </Compile>
     <Compile Include="..\..\src\ArcMapAI\ReferenceLayoutApplyPlan.cs">
       <Link>Source\ReferenceLayoutApplyPlan.cs</Link>
     </Compile>

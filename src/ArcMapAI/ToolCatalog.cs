@@ -47,11 +47,12 @@ namespace ArcMapAI
                 { "apply_labels", Parameter("boolean", "是否同步应用参考标注，默认 true") },
                 { "refresh", Parameter("boolean", "是否在本层写入后立即刷新视图与内容列表，默认 true；批量写入时可延迟到最后一个工具") }
             }, new[] { "layer_style" })));
-            tools.Add(Tool("get_layout_style", "只读读取当前 ArcMap 内存中的 PageLayout：页面尺寸、单位，以及每个布局元素的类型、名称、边界、文字、字号、颜色、比例和地图关联；用于 apply_reference_layout 后回读核验。", ObjectSchema(new Dictionary<string, object>(), new string[0])));
-            tools.Add(Tool("apply_reference_layout", "按参考 MXD 的原生布局载荷复刻当前文档 PageLayout：核对页面，保留当前主图框并恢复参考边界与比例，再逐个恢复标题、图例、指北针、比例尺等元素并关联当前地图。逐项返回 applied/verified/failed/unsupported；同名重复元素按实例顺序保留。不保存当前 MXD、不修改参考或源数据。", ObjectSchema(new Dictionary<string, object>
+            tools.Add(Tool("get_layout_style", "只读读取当前 ArcMap 内存中的 PageLayout：页面尺寸、单位、每个布局元素的类型/名称/边界/文字/字号/颜色/比例/地图关联，以及同名高重叠重复元素与其余组件碰撞的结构化报告；用于 apply_reference_layout 后回读核验。", ObjectSchema(new Dictionary<string, object>(), new string[0])));
+            tools.Add(Tool("apply_reference_layout", "按参考 MXD 的原生布局载荷复刻当前文档 PageLayout：核对页面，保留当前主图框并恢复参考边界与比例，再逐个恢复标题、图例、指北针、比例尺等元素并关联当前地图。默认跳过同名且高重叠的最下层重复地图环绕元素，避免组件叠压；可通过 deduplicate_overlaps=false 严格逐元素复制。页面不一致时中止写入；原生图例内容可能自适应，边界差异由 get_layout_style 如实报告，不伪装为完全一致。逐项返回 applied/verified/failed/unsupported/deduplicated。不保存当前 MXD、不修改参考或源数据。", ObjectSchema(new Dictionary<string, object>
             {
                 { "reference_path", Parameter("string", "参考 MXD 文件绝对路径；插件会在 ArcMap 内只读打开并提取原生布局载荷") },
-                { "switch_to_layout", Parameter("boolean", "是否把活动视图切换到布局视图，默认 false") }
+                { "switch_to_layout", Parameter("boolean", "是否把活动视图切换到布局视图，默认 false") },
+                { "deduplicate_overlaps", Parameter("boolean", "是否跳过同名高重叠的重复地图环绕元素，默认 true；false 时按参考逐元素原样恢复") }
             }, new[] { "reference_path" })));
             tools.Add(Tool("open_mxd", "在当前 ArcMap 中打开指定 MXD。不会自动保存当前文档；有未保存修改时由 ArcMap 弹出确认。仅用户明确要求打开/切换文档时调用。", ObjectSchema(new Dictionary<string, object>
             {

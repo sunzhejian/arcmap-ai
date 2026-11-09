@@ -176,6 +176,7 @@ def main() -> None:
         assert MockBridgeHandler.calls[8]["tool"] == "apply_reference_layout"
         assert MockBridgeHandler.calls[8]["arguments"]["reference_path"] == r"C:\ref\layout.mxd"
         assert MockBridgeHandler.calls[8]["arguments"]["switch_to_layout"] is True
+        assert MockBridgeHandler.calls[8]["arguments"]["deduplicate_overlaps"] is True
         print(json.dumps({
             "integration": "ok",
             "mock_bridge": True,

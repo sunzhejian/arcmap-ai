@@ -5,8 +5,8 @@ using System.Globalization;
 namespace ArcMapAI
 {
     // A pure plan built from the typed reference snapshot. Elements are kept in
-    // their real container order; repeated names such as two "图例" instances
-    // must never be collapsed into one item.
+    // their real container order. Distinct repeated names are preserved; only
+    // highly overlapping same-name map surrounds can be deduplicated.
     internal sealed class ReferenceLayoutElementPlan
     {
         public int Index { get; set; }
@@ -41,6 +41,9 @@ namespace ArcMapAI
         public double PageHeight { get; set; }
         public string PageUnits { get; set; }
         public bool SwitchToLayout { get; set; }
+        public bool DeduplicateOverlaps { get; set; }
+        public int EnforcedGeometryCount { get; set; }
+        public LayoutOverlapReport OverlapReport { get; set; }
         public List<ReferenceLayoutElementPlan> Elements { get; set; }
         public List<ReferenceStyleApplyStep> Steps { get; set; }
 
@@ -48,12 +51,21 @@ namespace ArcMapAI
         {
             ReferencePath = "";
             PageUnits = "";
+            DeduplicateOverlaps = true;
+            OverlapReport = new LayoutOverlapReport();
             Elements = new List<ReferenceLayoutElementPlan>();
             Steps = new List<ReferenceStyleApplyStep>();
         }
 
         public static ReferenceLayoutApplyPlan FromSnapshot(
             ReferenceStyleSnapshot snapshot, string referencePath)
+        {
+            return FromSnapshot(snapshot, referencePath, true);
+        }
+
+        public static ReferenceLayoutApplyPlan FromSnapshot(
+            ReferenceStyleSnapshot snapshot, string referencePath,
+            bool deduplicateOverlaps)
         {
             if (snapshot == null)
                 throw new ArgumentException("参考布局快照为空。");
@@ -62,13 +74,22 @@ namespace ArcMapAI
                 ReferencePath = referencePath ?? "",
                 PageWidth = snapshot.PageWidth,
                 PageHeight = snapshot.PageHeight,
-                PageUnits = snapshot.PageUnits ?? ""
+                PageUnits = snapshot.PageUnits ?? "",
+                DeduplicateOverlaps = deduplicateOverlaps,
+                OverlapReport = LayoutOverlapResolver.Analyze(snapshot.LayoutElements)
             };
             plan.Steps.Add(Step("page", "页面尺寸", "pending",
                 plan.PageWidth.ToString("0.######", CultureInfo.InvariantCulture) + " × " +
                 plan.PageHeight.ToString("0.######", CultureInfo.InvariantCulture) + " " +
                 plan.PageUnits,
                 "仅核对当前页面尺寸与单位；不一致时不得自动换算或缩放。"));
+
+            HashSet<int> redundantIndices = new HashSet<int>();
+            if (deduplicateOverlaps)
+            {
+                foreach (int index in plan.OverlapReport.RedundantIndices)
+                    redundantIndices.Add(index);
+            }
 
             int mapFrameCount = 0;
             for (int index = 0; index < snapshot.LayoutElements.Count; index++)
@@ -109,7 +130,21 @@ namespace ArcMapAI
 
                 string status = "pending";
                 string reason = "按参考原生载荷恢复；不调用近似布局工具。";
-                if (item.ElementType == "MapFrame")
+                if (redundantIndices.Contains(index))
+                {
+                    double overlap = 0.0;
+                    foreach (LayoutOverlapPair pair in plan.OverlapReport.DuplicatePairs)
+                    {
+                        if (pair.FirstIndex == index || pair.SecondIndex == index)
+                            overlap = Math.Max(overlap, pair.OverlapRatio);
+                    }
+                    status = "deduplicated";
+                    reason = "同名 MapSurroundFrame 与保留实例重叠 " +
+                        overlap.ToString("0.0%", CultureInfo.InvariantCulture) +
+                        "；默认仅保留参考容器顺序中最后恢复的最上层实例，避免视觉叠压。" +
+                        "需要逐元素原样复制时可传 deduplicate_overlaps=false。";
+                }
+                else if (item.ElementType == "MapFrame")
                 {
                     mapFrameCount++;
                     if (mapFrameCount > 1)
@@ -117,6 +152,11 @@ namespace ArcMapAI
                         status = "unsupported";
                         reason = "当前版本只保留并调整当前文档的主图框，不新增第二个数据框。";
                     }
+                }
+                else if (!item.HasBounds)
+                {
+                    status = "unsupported";
+                    reason = "参考元素没有可用边界；不能依赖原生载荷的默认位置，否则可能多个元素堆叠。";
                 }
                 else if (String.IsNullOrEmpty(item.NativePayload) &&
                     String.IsNullOrEmpty(item.NativeSurroundPayload))

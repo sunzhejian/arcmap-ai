@@ -141,7 +141,8 @@ namespace ArcMapAI
                 return "执行完成";
             List<string> values = new List<string>();
             foreach (string key in new[] { "layer", "applied", "failed", "unsupported",
-                "verified", "layout_element_count", "document", "active_view", "map_name",
+                "verified", "deduplicated", "final_geometry_enforced",
+                "layout_element_count", "document", "active_view", "map_name",
                 "plugin_version", "checklist_count", "reference_cache_hit",
                 "deferred_refresh", "replaced_previous_elements",
                 "output_path", "selected_features" })

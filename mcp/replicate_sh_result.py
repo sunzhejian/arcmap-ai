@@ -1,4 +1,4 @@
-"""Real SH_result.mxd replication against a running ArcMap v0.14.2 bridge.
+"""Real SH_result.mxd replication against a running ArcMap v0.14.5 bridge.
 
 Usage (from project root):
   mcp/.venv/Scripts/python.exe mcp/replicate_sh_result.py            # read-only inspection
@@ -7,8 +7,9 @@ Usage (from project root):
 
 The script records every real tool command, perturbs the in-memory base document
 before applying the reference (to prove before -> after changes), applies all
-seven layer styles and the native layout, then reads back both layer and layout
-styles. It never saves the current MXD, never modifies the reference MXD or
+seven layer styles and the deduplicated native layout, then reads back both
+layer and layout styles including the structured overlap report. It never
+saves the current MXD, never modifies the reference MXD or
 source data, and never calls export_map.
 """
 from __future__ import annotations
@@ -29,11 +30,11 @@ ROOT = HERE.parent
 REFERENCE = pathlib.Path(r"E:\arcgis\gis课\Chp5\Ex1\Result\SH_result.mxd")
 BASE = pathlib.Path(r"E:\arcgis\gis课\Chp5\Ex1\shanghai.mxd")
 DIST = ROOT / "dist"
-COMMAND_FILE = DIST / "v0142-sh-replication-commands.json"
-RESULT_FILE = DIST / "v0142-sh-replication-result.json"
-PILOT_COMMAND_FILE = DIST / "v0142-sh-layout-pilot-commands.json"
-PILOT_RESULT_FILE = DIST / "v0142-sh-layout-pilot.json"
-REFERENCE_FILE = DIST / "v0142-sh-reference-native.json"
+COMMAND_FILE = DIST / "v0145-sh-replication-commands.json"
+RESULT_FILE = DIST / "v0145-sh-replication-result.json"
+PILOT_COMMAND_FILE = DIST / "v0145-sh-layout-pilot-commands.json"
+PILOT_RESULT_FILE = DIST / "v0145-sh-layout-pilot.json"
+REFERENCE_FILE = DIST / "v0145-sh-reference-native.json"
 
 COMMANDS: list[dict[str, Any]] = []
 STAGE = "准备"
@@ -207,13 +208,31 @@ def normalized_layer(style: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def normalized_element(element: dict[str, Any]) -> dict[str, Any]:
+def is_adaptive_legend(element: dict[str, Any]) -> bool:
+    if element.get("element_type") != "MapSurroundFrame":
+        return False
+    names = (
+        str(element.get("name") or ""),
+        str(element.get("map_surround_name") or ""),
+    )
+    return any("图例" in name or "legend" in name.lower() for name in names)
+
+
+def normalized_element(
+    element: dict[str, Any], ignore_adaptive_bounds: bool = False,
+) -> dict[str, Any]:
     fields = (
         "name", "element_type", "geometry_kind", "text", "font_size", "color",
         "map_name", "map_surround_name", "map_scale", "bounds",
     )
     result: dict[str, Any] = {}
     for key in fields:
+        if (ignore_adaptive_bounds and key == "bounds" and
+                is_adaptive_legend(element)):
+            # ArcMap's native legend frame can auto-fit to its live layer
+            # contents after a full refresh. Report the real difference rather
+            # than pretending the exact reference height was preserved.
+            continue
         # A MapSurround from a read-only MXD can expose no parent map name;
         # after reattachment it correctly points at the current map. Compare
         # the live MapFrame association separately instead of this name.
@@ -255,41 +274,92 @@ def diff(expected: Any, actual: Any, path: str = "") -> list[str]:
     return differences
 
 
-def layout_signature(element: dict[str, Any]) -> str:
-    return json.dumps(normalized_element(element), ensure_ascii=False, sort_keys=True)
+def layout_signature(
+    element: dict[str, Any], ignore_adaptive_bounds: bool = False,
+) -> str:
+    return json.dumps(
+        normalized_element(element, ignore_adaptive_bounds),
+        ensure_ascii=False,
+        sort_keys=True,
+    )
 
 
 def layout_diff(reference: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
-    expected = sorted(layout_signature(item) for item in reference.get("layout_elements") or [])
-    actual = sorted(layout_signature(item) for item in current.get("layout_elements") or [])
-    missing = list(expected)
-    extra = list(actual)
-    for signature in expected:
-        if signature in extra:
-            extra.remove(signature)
-            missing.remove(signature)
+    reference_overlaps = reference.get("layout_overlaps") or {}
+    current_overlaps = current.get("layout_overlaps") or {}
+    redundant_indices = set(reference_overlaps.get("redundant_element_indices") or [])
+    reference_elements = [
+        item for index, item in enumerate(reference.get("layout_elements") or [])
+        if index not in redundant_indices
+    ]
+    current_elements = current.get("layout_elements") or []
+
+    def matched_signatures(ignore_adaptive_bounds: bool) -> tuple[list[str], list[str]]:
+        expected = sorted(
+            layout_signature(item, ignore_adaptive_bounds)
+            for item in reference_elements
+        )
+        actual = sorted(
+            layout_signature(item, ignore_adaptive_bounds)
+            for item in current_elements
+        )
+        missing = list(expected)
+        extra = list(actual)
+        for signature in expected:
+            if signature in extra:
+                extra.remove(signature)
+                missing.remove(signature)
+        return missing, extra
+
+    missing, extra = matched_signatures(True)
+    exact_missing, exact_extra = matched_signatures(False)
     surrounds = [
-        item for item in current.get("layout_elements") or []
+        item for item in current_elements
         if item.get("element_type") == "MapSurroundFrame"
     ]
     associated = sum(bool(item.get("map_frame_associated")) for item in surrounds)
     association_ok = len(surrounds) == sum(
         item.get("element_type") == "MapSurroundFrame"
-        for item in reference.get("layout_elements") or []
+        for item in reference_elements
     ) and associated == len(surrounds)
+    collision_free = current_overlaps.get("clean") is True
+    page_matched = (
+        reference.get("page_width") == current.get("page_width") and
+        reference.get("page_height") == current.get("page_height") and
+        reference.get("page_units") == current.get("page_units")
+    )
+    expected_legends = [item for item in reference_elements if is_adaptive_legend(item)]
+    actual_legends = [item for item in current_elements if is_adaptive_legend(item)]
+    adaptive_legend_bounds = [
+        {
+            "name": expected_item.get("name", ""),
+            "reference_bounds": expected_item.get("bounds"),
+            "current_bounds": actual_item.get("bounds"),
+            "bounds_match": expected_item.get("bounds") == actual_item.get("bounds"),
+        }
+        for expected_item, actual_item in zip(expected_legends, actual_legends)
+    ]
+    exact_bounds_matched = (
+        not exact_missing and not exact_extra and association_ok and page_matched
+    )
     return {
         "page_width": [reference.get("page_width"), current.get("page_width")],
         "page_height": [reference.get("page_height"), current.get("page_height")],
         "page_units": [reference.get("page_units"), current.get("page_units")],
-        "element_count": [len(expected), len(actual)],
+        "element_count": [len(reference_elements), len(current_elements)],
+        "deduplicated_expected": len(redundant_indices),
+        "reference_overlaps": reference_overlaps,
+        "current_overlaps": current_overlaps,
+        "collision_free": collision_free,
+        "adaptive_legend_bounds": adaptive_legend_bounds,
+        "exact_bounds_matched": exact_bounds_matched,
         "map_frame_associated": [associated, len(surrounds)],
         "association_ok": association_ok,
         "missing_or_changed": [json.loads(item) for item in missing],
         "unexpected_or_changed": [json.loads(item) for item in extra],
         "matched": not missing and not extra and association_ok and
-            reference.get("page_width") == current.get("page_width") and
-            reference.get("page_height") == current.get("page_height") and
-            reference.get("page_units") == current.get("page_units"),
+            collision_free and page_matched,
+        "note": "同名高重叠元素按报告去重；原生图例边界可能因内容自适应，差异单独列出，不伪装成精确一致。",
     }
 
 
@@ -347,6 +417,7 @@ def layout_only() -> dict[str, Any]:
     applied = call("apply_reference_layout", {
         "reference_path": str(REFERENCE),
         "switch_to_layout": True,
+        "deduplicate_overlaps": True,
     })
     after = call("get_layout_style")
     reference = call("inspect_mxd_style", {"path": str(REFERENCE)})
@@ -354,9 +425,11 @@ def layout_only() -> dict[str, Any]:
         "before_element_count": (before or {}).get("layout_element_count"),
         "apply_counts": {
             key: (applied or {}).get(key)
-            for key in ("applied", "verified", "failed", "unsupported",
+            for key in ("applied", "verified", "failed", "unsupported", "deduplicated",
+                        "deduplicate_overlaps", "final_geometry_enforced",
                         "replaced_previous_elements", "current_document_saved")
         },
+        "apply_overlaps": (applied or {}).get("layout_overlaps", {}),
         "apply_items": (applied or {}).get("items", []),
         "after_element_count": (after or {}).get("layout_element_count"),
         "after_elements": (after or {}).get("layout_elements", []),
@@ -434,6 +507,7 @@ def replicate() -> dict[str, Any]:
     layout_apply = call("apply_reference_layout", {
         "reference_path": str(REFERENCE),
         "switch_to_layout": True,
+        "deduplicate_overlaps": True,
     })
     layout_after = call("get_layout_style")
     final_info = call("get_map_info")
@@ -507,6 +581,9 @@ def replicate() -> dict[str, Any]:
         not command_failures
         and all(check["matched"] for check in layer_checks.values())
         and layout_check["matched"]
+        and layout_check["collision_free"]
+        and (layout_apply or {}).get("deduplicated", 0) ==
+            layout_check["deduplicated_expected"]
         and not apply_failed_items
         and not layout_failed_items
         and (layout_apply or {}).get("failed") in (0, None)
@@ -548,9 +625,11 @@ def replicate() -> dict[str, Any]:
         "layout_before_count": (layout_before or {}).get("layout_element_count"),
         "layout_apply_counts": {
             key: (layout_apply or {}).get(key)
-            for key in ("applied", "verified", "failed", "unsupported",
+            for key in ("applied", "verified", "failed", "unsupported", "deduplicated",
+                        "deduplicate_overlaps", "final_geometry_enforced",
                         "replaced_previous_elements", "current_document_saved")
         },
+        "layout_apply_overlaps": (layout_apply or {}).get("layout_overlaps", {}),
         "layout_apply_items": (layout_apply or {}).get("items", []),
         "layout_check": layout_check,
         "apply_failed_items": apply_failed_items,

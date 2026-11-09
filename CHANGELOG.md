@@ -2,6 +2,35 @@
 
 本项目的所有重要变更记录在此。版本号遵循语义化版本，Git 标签使用 `v` 前缀。
 
+## [0.14.5] - 2026-11-09
+
+### Added
+
+- 新增 `LayoutOverlapResolver` 纯逻辑布局检测器：`inspect_mxd_style` 与 `get_layout_style` 返回 `layout_overlaps`，列出同名高重叠重复实例、保留实例索引、重叠率和去重后的剩余组件碰撞；`clean` 只有在无重复、无剩余碰撞时为 true。
+- `apply_reference_layout` 新增 `deduplicate_overlaps` 参数，默认 `true`：同名 `MapSurroundFrame` 重叠达到 45% 时，跳过较早的高重叠实例，仅保留参考容器顺序中最后恢复的最上层实例；逐项状态为 `deduplicated`，不计为 failed/unsupported。传 `false` 可严格逐元素原样复制。
+- `compose_map_layout` 改为先规划所有整饰元素边界、自动避让碰撞，再插入；插入后重设几何并关闭 `AutoTransform`，避免图例/比例尺激活时覆盖预设位置。结果返回 `layout_placements`、`collision_resolved` 和 `layout_overlaps`。
+
+### Fixed
+
+- 页面尺寸或单位与参考不一致时中止全部布局写入，不再把参考绝对坐标写入不同页面；无边界元素明确标记 unsupported，不再依赖原生载荷默认位置造成堆叠。
+- 原生图例 `AutoFit` 关闭，参考元素在完整刷新前后按索引重设几何；`ReplicaElementMarker|index` 标记支持按计划定位，重复执行仍可精确替换去重后的实例。
+- `close_arcmap_discard.py` 按目标 PID 过滤可见确认框，并优先向 ArcMap 主窗口发送 `WM_CLOSE`，修复系统其他窗口的“否”按钮被误点击的问题；全程绝不保存。
+- 复刻核验按参考 `layout_overlaps.redundant_element_indices` 过滤后再比对，并要求当前 `layout_overlaps.clean=true`；原生图例因实时内容自适应的边界差异单独列出，不伪装成精确一致。
+
+### Verification
+
+- v0.14.5 已安装并运行，`/health` 返回 `plugin_version=0.14.5`、`tool_count=30`。真实参考 MXD 自动识别 2 组重复：图例重叠 58.21%、指北针重叠 80.08%；去重后剩余碰撞 0。
+- 最终 44 条真实本地桥命令全部 done、0 failed；7 图层逐项回读一致；布局 7 个参考元素中主动去重 2 个，写入 5 个，3 个地图环绕元素全部关联当前 MapFrame，`layout_overlaps.clean=true`。
+- 原生图例仍按内容自适应：参考边界 `(7.7068, 1.1162, 8.8746, 5.4416)` → 实际 `(7.7068, 1.1162, 8.5967, 1.6251)`，已在结构化结果与 HTML 报告中明确列出；不声称所有版面边界精确一致或像素级视觉一致。
+- 核心断言 420 项、MCP 30 工具发现、模拟桥 9 次调用、安装器 6 项测试通过；参考与基准 MXD SHA256 前后一致，当前 MXD 未保存。
+- 最终安装包 SHA256 `cc5030860720883c227b143e1c145cf7558d5cd2491d0c3a6c47d6df6b5dac90`。
+- 证据：`dist/v0145-layout-overlap-report.html`、`dist/v0145-sh-replication-report.html`、`dist/v0145-sh-replication-result.json`、`dist/v0145-overlap-problem.png`、`dist/v0145-overlap-after.png`、`dist/v0145-overlap-before-layout.json` / `dist/v0145-overlap-after-layout.json`。
+
+### Known limitations
+
+- 原生图例高度可能随实时图层内容自适应；不同 MXD 的图例布局仍需人工视觉确认。
+- 未做像素级视觉差异核验、未导出成图、未执行 30 分钟长稳测试；同名重复判定基于 45% 重叠阈值，阈值外的有意重叠仍会保留。
+
 ## [0.14.4] - 2026-11-09
 
 ### Added

@@ -46,6 +46,7 @@ namespace ArcMapAI
                 { "data_frames", frames },
                 { "layout_element_count", LayoutElements.Count },
                 { "layout_elements", elements },
+                { "layout_overlaps", LayoutOverlapResolver.Analyze(LayoutElements).ToDictionary() },
                 { "unsupported_renderer_count", UnsupportedRendererCount },
                 { "extracted_symbol_count", ExtractedSymbolCount },
                 { "read_only", true },

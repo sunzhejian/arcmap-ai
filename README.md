@@ -15,6 +15,7 @@
 - **地图渲染与标注**：支持为栅格设置内置或自定义色带、拉伸方式和波段，为矢量图层设置填充、描边、线宽、点大小和透明度，并按字段开启标注。还支持数值字段的等间距/分位数分级配色，以及分类字段的唯一值配色。更改只作用于当前 MXD 显示，不改源数据。
 - **布局整饰**：可向当前 PageLayout 添加标题、图例、比例尺、指北针和数据来源，并切换到布局视图；重跑会替换同名 ArcMapAI 元素，不会删除其他版面内容。
 - **高保真复刻**：参考 MXD 只读提取原生符号、标注类、过滤条件和布局元素；按参考原值写入当前文档后，用同一套读取逻辑回读逐项核验。Agent 面板显示命令序号、工具名、关键参数及 done / failed / blocked 结果，外部 MCP/本地桥命令也会实时显示在面板中，外部脚本可保存完整命令轨迹。
+- **布局去重与碰撞核验**：默认识别参考 MXD 中同名且高重叠的重复图例/指北针，仅保留最上层可见实例；`get_layout_style` 返回 `layout_overlaps` 报告，复刻核验要求 `clean=true`。可通过 `deduplicate_overlaps=false` 严格逐元素复制；页面尺寸不一致时中止写入。原生图例内容自适应的边界差异会单独如实列出。
 - **可折叠工具轨迹**：Agent 与外部 MCP 记录统一进入会话区底部的独立组件；默认收起为一行并汇总总数与状态，点击展开为固定高度的详情区，可用滚轮和水平/垂直滚动条查看。长参数压缩为单行，不再作为普通消息撑高会话；新对话会清空当前轨迹。
 - **运行性能与可观测性**：参考快照按文件签名缓存；连续图层写入可延迟刷新到最后一轮；工具耗时与失败率在内存滚动统计并可从 `/health` 读取。逐条磁盘日志仅保留慢调用/失败调用，减少 UI 线程 I/O。
 - **指令集与自适应排序**：输入 `/ai` 时，GIS 指令会在输入框上方直接展开；支持继续输入筛选、↑↓ 选择、Enter/Tab 填入，也可以直接用鼠标点击，`Ctrl+/` 可随时打开。会选择过的快捷指令累计使用次数，默认按高频优先排序；可切换为 A–Z 首字母排序。选中指令只会填入输入框，不会自动调用模型。
@@ -35,8 +36,8 @@
 | `get_layer_fields` | 字段名、别名和类型 |
 | `get_layer_style` | 只读读取当前文档图层真实样式（renderer、符号、标注、透明度、可见性），用于复刻后回读核验 |
 | `apply_reference_layer_style` | 把 `inspect_mxd_style` 的单个图层样式对象写入当前文档对应图层，逐项返回 applied/failed/unsupported；批量写入可用 `refresh=false` 延迟重绘 |
-| `get_layout_style` | 只读读取当前内存 PageLayout 的页面、元素类型/边界/文字/比例和地图关联 |
-| `apply_reference_layout` | 按参考 MXD 原生布局载荷恢复主图框边界/比例及标题、重复图例、指北针、比例尺，并重新关联当前地图 |
+| `get_layout_style` | 只读读取当前内存 PageLayout 的页面、元素类型/边界/文字/比例/地图关联，以及重复元素和组件碰撞的 `layout_overlaps` 报告 |
+| `apply_reference_layout` | 按参考 MXD 原生布局载荷恢复主图框及整饰元素；默认去重同名高重叠重复项，避免组件叠压；`deduplicate_overlaps=false` 可严格逐元素复制 |
 | `zoom_to_layer` | 缩放到指定图层 |
 | `zoom_to_full_extent` | 缩放到全图 |
 | `zoom_to_selection` | 缩放到选择集 |
@@ -131,13 +132,16 @@ python install.py rollback
 - 实机性能与命令轨迹：
   ```powershell
   mcp\.venv\Scripts\python.exe mcp\performance_test.py --label perf --defer-refresh --layout-repeats 3
+  mcp\.venv\Scripts\python.exe mcp\replicate_sh_result.py --layout-only
   mcp\.venv\Scripts\python.exe mcp\replicate_sh_result.py --apply
   python tools\make_performance_report.py
+  python tools\make_replication_report.py
+  python tools\make_layout_overlap_report.py
   mcp\.venv\Scripts\python.exe mcp\trigger_tool_trace.py
   mcp\.venv\Scripts\python.exe tools\check_tool_trace_panel.py
   mcp\.venv\Scripts\python.exe tools\check_external_trace_ui.py
   ```
-  性能脚本只改当前内存文档；关闭 ArcMap 时选择“不保存”即可保持磁盘 MXD 不变。UI 验收会输出折叠/展开截图及滚轮位置变化到 `dist/v0144-tooltrace-*`。
+  性能与复刻脚本只改当前内存文档；关闭 ArcMap 时选择“不保存”即可保持磁盘 MXD 不变。UI 验收输出折叠/展开截图及滚轮位置变化到 `dist/v0144-tooltrace-*`；布局报告输出 `dist/v0145-layout-overlap-report.html` 与 `dist/v0145-sh-replication-report.html`。
 
 ## 配置模型
 

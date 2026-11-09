@@ -168,10 +168,16 @@ def get_layout_style() -> dict[str, Any]:
 
 
 @mcp.tool()
-def apply_reference_layout(reference_path: str, switch_to_layout: bool = False) -> dict[str, Any]:
+def apply_reference_layout(
+    reference_path: str,
+    switch_to_layout: bool = False,
+    deduplicate_overlaps: bool = True,
+) -> dict[str, Any]:
     """按参考 MXD 原生布局载荷复刻当前文档：核对页面、保留当前主图框并恢复参考边界/比例，补齐整饰元素。
 
-    同名重复元素按实例顺序保留，地图环绕元素重新关联当前地图；逐项返回 applied/verified/failed/unsupported。
+    默认跳过同名且高重叠的重复地图环绕元素以避免叠压；传 deduplicate_overlaps=False 可严格逐元素复制。
+    地图环绕元素重新关联当前地图；逐项返回 applied/verified/failed/unsupported/deduplicated。
+    原生图例可能按内容自适应，边界差异由 get_layout_style 如实报告，不伪装成完全一致。
     只改当前 MXD 内存显示，不保存文档、不修改参考 MXD 或源数据。
     """
     if not reference_path.strip():
@@ -179,6 +185,7 @@ def apply_reference_layout(reference_path: str, switch_to_layout: bool = False) 
     return _execute("apply_reference_layout", {
         "reference_path": reference_path,
         "switch_to_layout": switch_to_layout,
+        "deduplicate_overlaps": deduplicate_overlaps,
     })
 
 

@@ -26,6 +26,7 @@ namespace CoreTests
                 TestReferenceStyleChecklist();
                 TestReferenceStyleApplyPlan();
                 TestReferenceLayoutApplyPlan();
+                TestLayoutOverlapResolver();
                 TestReferenceSnapshotCache();
                 TestToolPerformanceStats();
                 TestToolExecutionTrace();
@@ -671,26 +672,53 @@ namespace CoreTests
                 ElementType = "MapSurroundFrame",
                 NativeError = "对象不支持 IPersistStream。"
             });
+            snapshot.LayoutElements.Add(new ReferenceLayoutElementStyle
+            {
+                Name = "Scale Bar",
+                ElementType = "MapSurroundFrame",
+                GeometryKind = "envelope",
+                HasBounds = true,
+                XMin = 1.3,
+                YMin = 0.7,
+                XMax = 5.1,
+                YMax = 1.0,
+                NativeError = "对象不支持 IPersistStream。"
+            });
 
             ReferenceLayoutApplyPlan plan = ReferenceLayoutApplyPlan.FromSnapshot(
                 snapshot, snapshot.Path);
             Assert(plan.Steps.Count == snapshot.LayoutElements.Count + 1,
                 "页面核对与每个布局元素都必须产生独立步骤");
-            Assert(plan.Elements.Count == 5, "布局元素数量必须与参考一致");
+            Assert(plan.Elements.Count == 6, "布局元素数量必须与参考一致");
             Assert(plan.Elements[0].Name == "图例" && plan.Elements[1].Name == "图例",
-                "同名图例必须保留为两个独立实例");
+                "同名图例必须保留为两个独立计划项");
             Assert(plan.Elements[0].NativePayload == "FRAME-ONE" &&
                 plan.Elements[1].NativePayload == "FRAME-TWO",
                 "同名图例不得合并或覆盖原生载荷");
             Assert(plan.Elements[0].StepIndex != plan.Elements[1].StepIndex,
                 "同名图例必须分别对应独立核验步骤");
+            Assert(plan.OverlapReport.RedundantIndices.Count == 1 &&
+                plan.OverlapReport.RedundantIndices[0] == 0,
+                "高重叠同名图例应只跳过较早的冗余实例");
+            Assert(plan.Steps[1].Status == "deduplicated" &&
+                plan.Steps[2].Status == "pending",
+                "默认复刻应跳过底层重复图例并保留最上层实例");
+            ReferenceLayoutApplyPlan strictPlan = ReferenceLayoutApplyPlan.FromSnapshot(
+                snapshot, snapshot.Path, false);
+            Assert(strictPlan.Steps[1].Status == "pending" &&
+                strictPlan.Steps[2].Status == "pending" &&
+                strictPlan.OverlapReport.RedundantIndices.Count == 1,
+                "关闭去重后仍应保留两个图例，但重叠报告必须持续可见");
             Assert(plan.Steps[0].Category == "page" && plan.Steps[0].Status == "pending",
                 "第一个步骤必须是页面核对");
             Assert(plan.Steps[3].Category == "map-frame" && plan.Steps[3].Status == "pending",
                 "参考 MapFrame 应保留当前主图框并调整边界/比例");
             Assert(plan.Steps[5].Status == "unsupported" &&
-                plan.Steps[5].Reason.Contains("IPersistStream"),
-                "没有原生载荷的布局元素必须如实标记 unsupported");
+                plan.Steps[5].Reason.Contains("边界"),
+                "没有可用边界的布局元素必须如实标记 unsupported，避免默认位置堆叠");
+            Assert(plan.Steps[6].Status == "unsupported" &&
+                plan.Steps[6].Reason.Contains("IPersistStream"),
+                "有边界但没有原生载荷的布局元素必须如实标记 unsupported");
             Assert(plan.Elements[3].GeometryKind == "point",
                 "文本元素的点几何必须保留，不能误当成矩形");
 
@@ -709,6 +737,94 @@ namespace CoreTests
                 serialized.Contains("LEGEND-ONE"),
                 "参考快照必须把地图环绕原生载荷传给应用端");
             Pass();
+        }
+
+        private static void TestLayoutOverlapResolver()
+        {
+            List<ReferenceLayoutElementStyle> elements =
+                new List<ReferenceLayoutElementStyle>();
+            elements.Add(Rect("图例", "MapSurroundFrame", 7.5, 1.1, 9.5, 3.5));
+            elements.Add(Rect("图例", "MapSurroundFrame", 7.7, 1.2, 8.8, 5.4));
+            elements.Add(Rect("North Arrow", "MapSurroundFrame", 8.98, 6.56, 9.26, 7.20));
+            elements.Add(Rect("North Arrow", "MapSurroundFrame", 9.03, 6.57, 9.32, 7.23));
+            elements.Add(Rect("上海市行政区划图", "MapFrame", 0.7, 0.75, 10.2, 7.75));
+            elements.Add(Rect("Alternating Scale Bar", "MapSurroundFrame", 1.35, 0.75, 5.1, 1.0));
+            elements.Add(Rect("", "TextElement", 5.5, 7.76, 5.5, 7.76));
+
+            LayoutOverlapReport report = LayoutOverlapResolver.Analyze(elements);
+            Assert(report.RedundantIndices.Count == 2 &&
+                report.RedundantIndices[0] == 0 && report.RedundantIndices[1] == 2,
+                "应识别两组同名高重叠元素并保留每组后一个实例");
+            Assert(report.DuplicatePairs.Count == 2,
+                "每组重复元素必须有一条可追溯的重叠记录");
+            Assert(report.RemainingCollisions.Count == 0,
+                "MapFrame 内嵌整饰元素属于正常布局，不应误报为组件碰撞");
+            Assert(!report.Clean && !Convert.ToBoolean(report.ToDictionary()["clean"]),
+                "参考存在重复元素时结构化报告不能标记 clean");
+
+            List<ReferenceLayoutElementStyle> kept =
+                new List<ReferenceLayoutElementStyle>();
+            for (int index = 0; index < elements.Count; index++)
+                if (!report.RedundantIndices.Contains(index)) kept.Add(elements[index]);
+            LayoutOverlapReport cleaned = LayoutOverlapResolver.Analyze(kept);
+            Assert(cleaned.Clean && Convert.ToBoolean(cleaned.ToDictionary()["clean"]),
+                "去重后的布局应通过无重叠核验");
+
+            List<ReferenceLayoutElementStyle> distinctCollision =
+                new List<ReferenceLayoutElementStyle>
+                {
+                    Rect("图例", "MapSurroundFrame", 7.5, 1.1, 9.5, 3.5),
+                    Rect("North Arrow", "MapSurroundFrame", 8.5, 2.0, 9.2, 3.0)
+                };
+            LayoutOverlapReport collision = LayoutOverlapResolver.Analyze(distinctCollision);
+            Assert(collision.RedundantIndices.Count == 0 &&
+                collision.RemainingCollisions.Count == 1 && !collision.Clean,
+                "不同组件相交必须报告为剩余碰撞，不能当作同名重复静默删除");
+
+            List<LayoutPlacement> placements = new List<LayoutPlacement>
+            {
+                new LayoutPlacement { Key = "legend", X = 1, Y = 1, Width = 2, Height = 1 },
+                new LayoutPlacement { Key = "scale_bar", X = 1, Y = 1, Width = 2, Height = 1 }
+            };
+            LayoutOverlapResolver.ResolvePlacements(placements, 11, 8.5);
+            Assert(placements[0].Resolved && placements[1].Resolved,
+                "通用整饰的碰撞应能自动找到可用位置");
+            double intersectWidth = Math.Min(placements[0].X + placements[0].Width,
+                placements[1].X + placements[1].Width) -
+                Math.Max(placements[0].X, placements[1].X);
+            double intersectHeight = Math.Min(placements[0].Y + placements[0].Height,
+                placements[1].Y + placements[1].Height) -
+                Math.Max(placements[0].Y, placements[1].Y);
+            Assert(intersectWidth <= 0 || intersectHeight <= 0,
+                "避让后的两个整饰元素边界不得相交");
+
+            List<LayoutPlacement> impossible = new List<LayoutPlacement>
+            {
+                new LayoutPlacement { Key = "legend", X = 0, Y = 0, Width = 9, Height = 6 },
+                new LayoutPlacement { Key = "north_arrow", X = 0, Y = 0, Width = 8, Height = 5 }
+            };
+            LayoutOverlapResolver.ResolvePlacements(impossible, 10, 7);
+            Assert(!impossible[1].Resolved,
+                "页面无可用空间时必须如实返回未解决，不能假称避让成功");
+            Pass();
+        }
+
+        private static ReferenceLayoutElementStyle Rect(string name, string elementType,
+            double xmin, double ymin, double xmax, double ymax)
+        {
+            return new ReferenceLayoutElementStyle
+            {
+                Name = name,
+                MapSurroundName = name,
+                ElementType = elementType,
+                GeometryKind = String.Equals(elementType, "TextElement",
+                    StringComparison.Ordinal) ? "point" : "envelope",
+                HasBounds = true,
+                XMin = xmin,
+                YMin = ymin,
+                XMax = xmax,
+                YMax = ymax
+            };
         }
 
         private static void TestToolExecutionTrace()

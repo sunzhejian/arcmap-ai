@@ -101,6 +101,7 @@
     <Compile Include="ReferenceStyleModel.cs" />
     <Compile Include="ReferenceStyleChecklist.cs" />
     <Compile Include="MxdStyleReader.cs" />
+    <Compile Include="LayoutOverlapResolver.cs" />
     <Compile Include="ReferenceStyleApplyPlan.cs" />
     <Compile Include="ReferenceLayoutApplyPlan.cs" />
     <Compile Include="MapToolExecutor.ReferenceStyle.cs" />

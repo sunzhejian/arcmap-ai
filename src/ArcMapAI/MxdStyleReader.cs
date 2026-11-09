@@ -105,6 +105,7 @@ namespace ArcMapAI
                 { "active_map_name", document.FocusMap == null ? "" : document.FocusMap.Name },
                 { "layout_element_count", elements.Count },
                 { "layout_elements", elements },
+                { "layout_overlaps", LayoutOverlapResolver.Analyze(snapshot.LayoutElements).ToDictionary() },
                 { "read_only", true },
                 { "note", "本结果来自当前 ArcMap 内存中的 PageLayout；不是磁盘基准 MXD。" }
             };

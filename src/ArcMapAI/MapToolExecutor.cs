@@ -723,7 +723,7 @@ namespace ArcMapAI
 
             IActiveView pageView = (IActiveView)pageLayout;
             IElement mapFrameElement = (IElement)mapFrame;
-            IEnvelope frame = mapFrameElement.Geometry.Envelope;
+            IEnvelope frame = CloneEnvelope(mapFrameElement.Geometry.Envelope);
             if (frame == null || frame.IsEmpty)
                 throw new InvalidOperationException("地图框没有有效范围。");
             double pageWidth;
@@ -766,19 +766,28 @@ namespace ArcMapAI
             }
 
             double surroundMargin = margin * 1.5;
+            int removedReferenceElements = RemovePreviousReplicaElements(container);
+            Dictionary<string, IMapSurroundFrame> surroundFrames =
+                new Dictionary<string, IMapSurroundFrame>();
+            List<LayoutPlacement> placements = new List<LayoutPlacement>();
+
             if (JsonUtil.Bool(args, "add_legend", true))
             {
                 IMapSurroundFrame legendFrame = PrepareMapSurround(container, mapFrame, "esriCarto.Legend", "ArcMapAI.Legend");
                 ILegend legend = legendFrame.MapSurround as ILegend;
                 if (legend != null)
                     legend.Title = JsonUtil.String(args, "legend_title", "图例");
-                double width = Math.Max(pageWidth * 0.16, frame.Width * 0.16);
-                double height = Math.Max(pageHeight * 0.20, frame.Height * 0.25);
+                double width = Math.Min(Math.Max(pageWidth * 0.16, frame.Width * 0.16), frame.Width * 0.48);
+                double height = Math.Min(Math.Max(pageHeight * 0.20, frame.Height * 0.25), frame.Height * 0.58);
                 double x = pageWidth - frame.XMax > width + surroundMargin * 2
                     ? frame.XMax + surroundMargin
                     : frame.XMax - width - surroundMargin;
                 double y = frame.YMin + surroundMargin;
-                PlaceMapSurround(container, pageView, legendFrame, x, y, width, height);
+                surroundFrames["legend"] = legendFrame;
+                placements.Add(new LayoutPlacement
+                {
+                    Key = "legend", X = x, Y = y, Width = width, Height = height
+                });
                 components.Add("legend");
             }
             else
@@ -798,7 +807,11 @@ namespace ArcMapAI
                 double y = frame.YMin - height - surroundMargin;
                 if (y < pageHeight * 0.04)
                     y = frame.YMin + surroundMargin;
-                PlaceMapSurround(container, pageView, scaleFrame, x, y, width, height);
+                surroundFrames["scale_bar"] = scaleFrame;
+                placements.Add(new LayoutPlacement
+                {
+                    Key = "scale_bar", X = x, Y = y, Width = width, Height = height
+                });
                 components.Add("scale_bar");
             }
             else
@@ -810,10 +823,15 @@ namespace ArcMapAI
             {
                 IMapSurroundFrame northFrame = PrepareMapSurround(container, mapFrame, "esriCarto.MarkerNorthArrow", "ArcMapAI.NorthArrow");
                 double size = Math.Min(pageWidth, pageHeight) * 0.075;
-                PlaceMapSurround(container, pageView, northFrame,
-                    frame.XMax - size - surroundMargin * 2,
-                    frame.YMax - size - surroundMargin * 2,
-                    size, size);
+                surroundFrames["north_arrow"] = northFrame;
+                placements.Add(new LayoutPlacement
+                {
+                    Key = "north_arrow",
+                    X = frame.XMax - size - surroundMargin * 2,
+                    Y = frame.YMax - size - surroundMargin * 2,
+                    Width = size,
+                    Height = size
+                });
                 components.Add("north_arrow");
             }
             else
@@ -821,14 +839,33 @@ namespace ArcMapAI
                 RemoveNamedElements(container, "ArcMapAI.NorthArrow");
             }
 
+            LayoutOverlapResolver.ResolvePlacements(placements, pageWidth, pageHeight);
+            List<object> placementRows = new List<object>();
+            bool collisionResolved = true;
+            foreach (LayoutPlacement placement in placements)
+            {
+                IMapSurroundFrame surroundFrame;
+                if (surroundFrames.TryGetValue(placement.Key, out surroundFrame))
+                    PlaceMapSurround(container, pageView, surroundFrame,
+                        placement.X, placement.Y, placement.Width, placement.Height);
+                if (!placement.Resolved)
+                    collisionResolved = false;
+                placementRows.Add(placement.ToDictionary());
+            }
+
             RefreshDocument(document);
+            Dictionary<string, object> layoutStyle = MxdStyleReader.InspectCurrentLayoutStyle(document);
             return new Dictionary<string, object>
             {
                 { "active_view", document.ActiveView is IPageLayout ? "layout" : "data" },
                 { "components", components },
                 { "layout_title", title },
                 { "source", source },
-                { "note", "布局元素可继续在 ArcMap 中拖动微调；重跑会替换同名 ArcMapAI 元素。" },
+                { "removed_reference_elements", removedReferenceElements },
+                { "collision_resolved", collisionResolved },
+                { "layout_placements", placementRows },
+                { "layout_overlaps", layoutStyle["layout_overlaps"] },
+                { "note", "布局组件会先做边界避让，插入后重设最终几何；重跑会替换同名 ArcMapAI 元素与上一轮参考复刻元素。collision_resolved=false 表示页面空间不足，需人工调整。" },
                 { "source_data_modified", false }
             };
         }
@@ -854,9 +891,18 @@ namespace ArcMapAI
             IEnvelope envelope = new EnvelopeClass();
             envelope.PutCoords(x, y, x + width, y + height);
             IElement element = (IElement)surroundFrame;
+            IElementProperties2 properties = element as IElementProperties2;
+            if (properties != null)
+                properties.AutoTransform = false;
             element.Geometry = envelope;
             try { element.Activate(pageView.ScreenDisplay); } catch { }
             container.AddElement(element, 0);
+            // Activate/AddElement can auto-fit a legend or scale bar and replace
+            // the requested frame. Reapply the resolved bounds after insertion.
+            IEnvelope finalBounds = new EnvelopeClass();
+            finalBounds.PutCoords(x, y, x + width, y + height);
+            element.Geometry = finalBounds;
+            container.UpdateElement(element);
         }
 
         private static void AddTextElement(IGraphicsContainer container, string name, string text,

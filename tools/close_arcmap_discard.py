@@ -13,6 +13,7 @@ import time
 import win32api
 import win32con
 import win32gui
+import win32process
 
 
 def process_exists(pid: int) -> bool:
@@ -25,11 +26,15 @@ def process_exists(pid: int) -> bool:
     return str(pid) in output
 
 
-def dialog_candidates():
+def dialog_candidates(pid: int):
+    """Only inspect visible confirmation dialogs owned by the target ArcMap PID."""
     windows = []
 
     def collect(hwnd, _):
-        if not win32gui.IsWindow(hwnd):
+        if not win32gui.IsWindow(hwnd) or not win32gui.IsWindowVisible(hwnd):
+            return
+        _, owner = win32process.GetWindowThreadProcessId(hwnd)
+        if owner != pid:
             return
         windows.append((
             hwnd,
@@ -39,6 +44,8 @@ def dialog_candidates():
 
     win32gui.EnumWindows(collect, None)
     for hwnd, title, class_name in windows:
+        if class_name != "#32770":
+            continue
         buttons = []
         try:
             def collect_child(child, _):
@@ -48,12 +55,28 @@ def dialog_candidates():
             win32gui.EnumChildWindows(hwnd, collect_child, None)
         except Exception:
             continue
-        texts = [text for _, text in buttons]
-        normalized = [text.replace("&", "").strip().lower() for text in texts]
-        has_yes = any("是" in text or value in {"yes", "y"} for text, value in zip(texts, normalized))
-        if has_yes or (class_name == "#32770" and
-                       ("ArcMap" in title or "保存" in title or "Save" in title)):
+        normalized = [text.replace("&", "").strip().lower() for _, text in buttons]
+        has_yes = any("是" in value or value in {"yes", "y"} for value in normalized)
+        has_no = any("否" in value or value in {"no", "n"} for value in normalized)
+        if has_yes and has_no:
             yield hwnd, title, buttons
+
+
+def main_windows(pid: int):
+    windows = []
+
+    def collect(hwnd, _):
+        if not win32gui.IsWindow(hwnd) or not win32gui.IsWindowVisible(hwnd):
+            return
+        _, owner = win32process.GetWindowThreadProcessId(hwnd)
+        if owner != pid:
+            return
+        title = win32gui.GetWindowText(hwnd)
+        if "ArcMap" in title:
+            windows.append((hwnd, title, win32gui.GetClassName(hwnd)))
+
+    win32gui.EnumWindows(collect, None)
+    return windows
 
 
 def click_discard(dialog):
@@ -99,15 +122,23 @@ def main() -> int:
         if not process_exists(pid):
             print(f"ARCMAP_CLOSED pid={pid} discard_action={clicked or 'not-needed'}")
             return 0
-        dialog = next(iter(dialog_candidates()), None)
+        dialog = next(iter(dialog_candidates(pid)), None)
         if dialog is not None and not clicked:
             clicked = click_discard(dialog)
             print(f"DISCARD_ACTION dialog={dialog[1]!r} action={clicked}")
         elif not close_sent:
-            subprocess.run(["taskkill", "/PID", str(pid), "/T"], check=False,
-                           capture_output=True)
-            close_sent = True
-            print(f"CLOSE_SENT pid={pid}")
+            for hwnd, title, class_name in main_windows(pid):
+                if class_name.startswith("Afx:"):
+                    win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
+                    close_sent = True
+                    print(f"CLOSE_SENT pid={pid} hwnd={hex(hwnd)} title={title!r}")
+                    break
+            if not close_sent:
+                # Fallback only if the main ArcMap frame cannot be enumerated.
+                subprocess.run(["taskkill", "/PID", str(pid)], check=False,
+                               capture_output=True)
+                close_sent = True
+                print(f"CLOSE_SENT pid={pid} fallback=taskkill")
         time.sleep(0.5)
     print(f"ARCMAP_STILL_RUNNING pid={pid} close_sent={close_sent} discard_action={clicked}")
     return 1
