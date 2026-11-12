@@ -21,6 +21,8 @@ namespace ArcMapAI
         private bool _expanded;
         private int _count;
         private int _done;
+        private int _partial;
+        private int _unsupported;
         private int _failed;
         private int _blocked;
 
@@ -75,6 +77,8 @@ namespace ArcMapAI
                 return;
             _count++;
             if (entry.Status == "done") _done++;
+            else if (entry.Status == "partial") _partial++;
+            else if (entry.Status == "unsupported") _unsupported++;
             else if (entry.Status == "failed") _failed++;
             else if (entry.Status == "blocked") _blocked++;
             string line = ToolExecutionTrace.FormatCompactLine(index, entry);
@@ -102,6 +106,8 @@ namespace ArcMapAI
             _lines.Clear();
             _count = 0;
             _done = 0;
+            _partial = 0;
+            _unsupported = 0;
             _failed = 0;
             _blocked = 0;
             _expanded = false;
@@ -129,11 +135,14 @@ namespace ArcMapAI
         {
             _toggle.Text = (_expanded ? "▾" : "▸") + " 工具执行记录 · " +
                 _count.ToString() + " 条 · done=" + _done.ToString() +
+                " · partial=" + _partial.ToString() +
+                " · unsupported=" + _unsupported.ToString() +
                 " · failed/blocked=" + (_failed + _blocked).ToString() +
                 (_expanded ? " · 点击收起 / 滚轮查看" : " · 点击展开");
             _toggle.AccessibleDescription = "工具执行记录 " + _count.ToString() +
-                " 条，done " + _done.ToString() + " 条，失败或拦截 " +
-                (_failed + _blocked).ToString() + " 条";
+                " 条，done " + _done.ToString() + " 条，partial " +
+                _partial.ToString() + " 条，unsupported " + _unsupported.ToString() +
+                " 条，失败或拦截 " + (_failed + _blocked).ToString() + " 条";
         }
 
         // ArcMap's host message loop does not consistently forward mouse-wheel

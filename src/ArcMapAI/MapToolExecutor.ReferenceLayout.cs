@@ -54,9 +54,12 @@ namespace ArcMapAI
                     plan.Steps[index].Status = "unsupported";
                     plan.Steps[index].Reason = "页面尺寸或单位与参考不一致；已中止全部布局写入，避免坐标错位与重叠。";
                 }
-                return BuildLayoutApplyResult(plan, 0, cacheHit);
+                return BuildLayoutApplyResult(plan, 0,
+                    new List<Dictionary<string, object>>(), cacheHit);
             }
-            int removed = RemovePreviousReplicaElements(container);
+            List<Dictionary<string, object>> removedElements;
+            int removed = RemovePreviousReplicaElements(container, plan.ReferenceElements,
+                out removedElements);
             foreach (ReferenceLayoutElementPlan item in plan.Elements)
             {
                 ReferenceStyleApplyStep step = plan.Steps[item.StepIndex];
@@ -89,7 +92,7 @@ namespace ArcMapAI
             // auto-fit once more. Reassert every reference bound afterwards.
             plan.EnforcedGeometryCount += EnforceReplicaGeometry(container, plan);
             try { pageView.Refresh(); } catch { }
-            return BuildLayoutApplyResult(plan, removed, cacheHit);
+            return BuildLayoutApplyResult(plan, removed, removedElements, cacheHit);
         }
 
         private static bool VerifyPageSize(IPageLayout pageLayout, ReferenceLayoutApplyPlan plan)
@@ -118,29 +121,65 @@ namespace ArcMapAI
             return true;
         }
 
-        private static int RemovePreviousReplicaElements(IGraphicsContainer container)
+        private static int RemovePreviousReplicaElements(IGraphicsContainer container,
+            IList<ReferenceLayoutElementStyle> referenceElements,
+            out List<Dictionary<string, object>> removedElements)
         {
             List<IElement> matches = new List<IElement>();
+            removedElements = new List<Dictionary<string, object>>();
             container.Reset();
             IElement element;
             while ((element = container.Next()) != null)
             {
-                IElementProperties2 properties = element as IElementProperties2;
-                if (properties == null)
+                // Never replace the live MapFrame: map surrounds still need it
+                // and its extent is restored by ApplyReferenceMapFrame.
+                if (element is IMapFrame)
                     continue;
-                try
+                bool marked = false;
+                string marker = "";
+                IElementProperties2 properties = element as IElementProperties2;
+                if (properties != null)
                 {
-                    string marker = Convert.ToString(properties.CustomProperty,
-                        CultureInfo.InvariantCulture);
-                    if (marker == ReplicaElementMarker ||
-                        marker.StartsWith(ReplicaElementMarker + "|", StringComparison.Ordinal))
-                        matches.Add(element);
+                    try
+                    {
+                        marker = Convert.ToString(properties.CustomProperty,
+                            CultureInfo.InvariantCulture) ?? "";
+                        marked = marker == ReplicaElementMarker ||
+                            marker.StartsWith(ReplicaElementMarker + "|", StringComparison.Ordinal);
+                    }
+                    catch { }
                 }
-                catch { }
+                IMapSurroundFrame surroundFrame = element as IMapSurroundFrame;
+                bool isLegend = false;
+                if (surroundFrame != null && surroundFrame.MapSurround != null)
+                    isLegend = surroundFrame.MapSurround is ILegend;
+                ReferenceLayoutElementStyle existing = MxdStyleReader.ReadCurrentLayoutElement(element);
+                existing.IsLegend = isLegend;
+                bool sameKind = LayoutOverlapResolver.ShouldReplaceExistingElement(
+                    existing, referenceElements);
+                if (!marked && !sameKind)
+                    continue;
+                matches.Add(element);
+                removedElements.Add(new Dictionary<string, object>
+                {
+                    { "name", existing.Name ?? "" },
+                    { "element_type", existing.ElementType ?? "" },
+                    { "map_surround_name", existing.MapSurroundName ?? "" },
+                    { "map_surround_kind", existing.MapSurroundKind ?? "" },
+                    { "reason", marked ? "plugin-marker" : "same-kind-existing-element" },
+                    { "custom_property", marker }
+                });
             }
             foreach (IElement match in matches)
                 container.DeleteElement(match);
             return matches.Count;
+        }
+
+        private static int RemovePreviousReplicaElements(IGraphicsContainer container)
+        {
+            List<Dictionary<string, object>> ignored;
+            return RemovePreviousReplicaElements(container,
+                new List<ReferenceLayoutElementStyle>(), out ignored);
         }
 
         private static string ApplyReferenceMapFrame(IMxDocument document,
@@ -429,7 +468,7 @@ namespace ArcMapAI
         }
 
         private static object BuildLayoutApplyResult(ReferenceLayoutApplyPlan plan,
-            int removed, bool cacheHit)
+            int removed, List<Dictionary<string, object>> removedElements, bool cacheHit)
         {
             int applied = 0;
             int verified = 0;
@@ -459,6 +498,7 @@ namespace ArcMapAI
                 { "reference_cache", ReferenceSnapshotCache.Stats() },
                 { "layout_element_count", plan.Elements.Count },
                 { "replaced_previous_elements", removed },
+                { "replaced_element_details", removedElements },
                 { "deduplicate_overlaps", plan.DeduplicateOverlaps },
                 { "deduplicated", deduplicated },
                 { "layout_overlaps", plan.OverlapReport.ToDictionary() },

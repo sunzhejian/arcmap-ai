@@ -5,6 +5,7 @@ mcp/replicate_sh_result.py --apply. Does not invoke ArcMap or fabricate data.
 """
 from __future__ import annotations
 
+import argparse
 import csv
 import hashlib
 import html
@@ -13,14 +14,19 @@ import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
-COMMAND_FILE = DIST / "v0145-sh-replication-commands.json"
-PILOT_COMMAND_FILE = DIST / "v0145-sh-layout-pilot-commands.json"
-RESULT_FILE = DIST / "v0145-sh-replication-result.json"
-REFERENCE_FILE = DIST / "v0145-sh-reference-native.json"
 PACKAGE_FILE = DIST / "ArcMapAI.esriAddIn"
-CSV_FILE = DIST / "v0145-sh-replication-commands.csv"
-HTML_FILE = DIST / "v0145-sh-replication-report.html"
-ALL_COMMAND_FILE = DIST / "v0145-sh-replication-all-commands.json"
+
+
+def build_paths(prefix: str) -> dict:
+    return {
+        "commands": DIST / f"{prefix}-replication-commands.json",
+        "pilot": DIST / f"{prefix}-layout-pilot-commands.json",
+        "result": DIST / f"{prefix}-replication-result.json",
+        "reference": DIST / f"{prefix}-reference-native.json",
+        "csv": DIST / f"{prefix}-replication-commands.csv",
+        "html": DIST / f"{prefix}-replication-report.html",
+        "all_commands": DIST / f"{prefix}-replication-all-commands.json",
+    }
 
 
 def load(path: pathlib.Path):
@@ -40,6 +46,17 @@ def esc(value) -> str:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output-prefix", default="v0145-sh")
+    args = parser.parse_args()
+    paths = build_paths(args.output_prefix)
+    COMMAND_FILE = paths["commands"]
+    PILOT_COMMAND_FILE = paths["pilot"]
+    RESULT_FILE = paths["result"]
+    REFERENCE_FILE = paths["reference"]
+    CSV_FILE = paths["csv"]
+    HTML_FILE = paths["html"]
+    ALL_COMMAND_FILE = paths["all_commands"]
     commands = load(COMMAND_FILE)
     pilot = load(PILOT_COMMAND_FILE) if PILOT_COMMAND_FILE.exists() else []
     result = load(RESULT_FILE)

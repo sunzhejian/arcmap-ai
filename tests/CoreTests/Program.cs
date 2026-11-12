@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Reflection;
 using ArcMapAI;
 
 namespace CoreTests
@@ -30,6 +31,7 @@ namespace CoreTests
                 TestReferenceSnapshotCache();
                 TestToolPerformanceStats();
                 TestToolExecutionTrace();
+                TestBatchScope();
                 TestToolExecutionMonitor();
                 TestToolCatalogCache();
                 TestCommandSuggestionLayout();
@@ -806,6 +808,91 @@ namespace CoreTests
             LayoutOverlapResolver.ResolvePlacements(impossible, 10, 7);
             Assert(!impossible[1].Resolved,
                 "页面无可用空间时必须如实返回未解决，不能假称避让成功");
+
+            // Cross-language legend identity: Legend and 图例 are the same kind.
+            List<ReferenceLayoutElementStyle> crossLanguage =
+                new List<ReferenceLayoutElementStyle>
+                {
+                    Rect("Legend", "MapSurroundFrame", 8.1, 1.15, 9.55, 5.14),
+                    Rect("图例", "MapSurroundFrame", 7.7, 1.12, 8.87, 5.44)
+                };
+            crossLanguage[0].MapSurroundKind = "legend";
+            crossLanguage[1].MapSurroundKind = "legend";
+            LayoutOverlapReport crossReport = LayoutOverlapResolver.Analyze(crossLanguage);
+            Assert(crossReport.RedundantIndices.Count == 1 &&
+                crossReport.RedundantIndices[0] == 0,
+                "中英文图例同类型高重叠应识别为重复并保留后一个实例");
+
+            // Different kinds must never be deduplicated even when they overlap.
+            List<ReferenceLayoutElementStyle> differentKinds =
+                new List<ReferenceLayoutElementStyle>
+                {
+                    Rect("图例", "MapSurroundFrame", 7.0, 1.0, 9.5, 5.0),
+                    Rect("North Arrow", "MapSurroundFrame", 8.5, 2.0, 9.3, 4.5)
+                };
+            differentKinds[0].MapSurroundKind = "legend";
+            differentKinds[1].MapSurroundKind = "north-arrow";
+            LayoutOverlapReport diffReport = LayoutOverlapResolver.Analyze(differentKinds);
+            Assert(diffReport.RedundantIndices.Count == 0 &&
+                diffReport.RemainingCollisions.Count == 1,
+                "不同类整饰即使重叠也不得当作重复删除，必须报为碰撞");
+
+            // Same-kind existing element replacement.
+            ReferenceLayoutElementStyle existingLegend = Rect(
+                "Legend", "MapSurroundFrame", 8.1, 1.15, 9.55, 5.14);
+            existingLegend.MapSurroundKind = "legend";
+            List<ReferenceLayoutElementStyle> refElements =
+                new List<ReferenceLayoutElementStyle> { crossLanguage[1] };
+            Assert(LayoutOverlapResolver.ShouldReplaceExistingElement(
+                    existingLegend, refElements),
+                "同类型旧图例应被替换，即使名称语言不同");
+
+            ReferenceLayoutElementStyle existingScaleBar = Rect(
+                "Alternating Scale Bar", "MapSurroundFrame", 1.3, 0.75, 5.1, 1.0);
+            existingScaleBar.MapSurroundKind = "scale-bar";
+            Assert(!LayoutOverlapResolver.ShouldReplaceExistingElement(
+                    existingScaleBar, refElements),
+                "不同类整饰不得被替换，即使名称相似");
+
+            // MapFrame must never be replaced.
+            ReferenceLayoutElementStyle existingFrame = Rect(
+                "上海市行政区划图", "MapFrame", 0.7, 0.75, 10.2, 7.75);
+            Assert(!LayoutOverlapResolver.ShouldReplaceExistingElement(
+                    existingFrame, refElements),
+                "MapFrame 必须保留，不得被替换");
+
+            // TextElement replacement only matches same text.
+            ReferenceLayoutElementStyle existingTitle = new ReferenceLayoutElementStyle
+            {
+                Name = "",
+                ElementType = "TextElement",
+                GeometryKind = "point",
+                HasBounds = true,
+                Text = "上海市行政区划图"
+            };
+            ReferenceLayoutElementStyle refTitle = new ReferenceLayoutElementStyle
+            {
+                Name = "",
+                ElementType = "TextElement",
+                GeometryKind = "point",
+                HasBounds = true,
+                Text = "上海市行政区划图"
+            };
+            ReferenceLayoutElementStyle otherTitle = new ReferenceLayoutElementStyle
+            {
+                Name = "",
+                ElementType = "TextElement",
+                GeometryKind = "point",
+                HasBounds = true,
+                Text = "另一幅地图"
+            };
+            Assert(LayoutOverlapResolver.ShouldReplaceExistingElement(
+                    existingTitle, new List<ReferenceLayoutElementStyle> { refTitle }),
+                "同文本旧标题应被替换");
+            Assert(!LayoutOverlapResolver.ShouldReplaceExistingElement(
+                    existingTitle, new List<ReferenceLayoutElementStyle> { otherTitle }),
+                "不同文本标题不得被替换");
+
             Pass();
         }
 
@@ -827,6 +914,53 @@ namespace CoreTests
             };
         }
 
+        private static void TestBatchScope()
+        {
+            Assembly plugin = Assembly.Load("ArcMapAI");
+            Type executor = plugin.GetType("ArcMapAI.MapToolExecutor", true);
+            Type scope = executor.GetNestedType("BatchScope", BindingFlags.Public);
+            FieldInfo depth = executor.GetField("_batchDepth", BindingFlags.NonPublic | BindingFlags.Static);
+            FieldInfo pending = executor.GetField("_batchRefreshPending", BindingFlags.NonPublic | BindingFlags.Static);
+            FieldInfo document = executor.GetField("_batchDocument", BindingFlags.NonPublic | BindingFlags.Static);
+            MethodInfo endBatch = executor.GetMethod("EndBatch", BindingFlags.Public | BindingFlags.Static);
+            IDisposable outer = null;
+            IDisposable inner = null;
+            try
+            {
+                outer = (IDisposable)Activator.CreateInstance(scope);
+                inner = (IDisposable)Activator.CreateInstance(scope);
+                Assert((int)depth.GetValue(null) == 2, "嵌套批处理深度应累计为 2");
+                pending.SetValue(null, true);
+                document.SetValue(null, null);
+
+                inner.Dispose();
+                Assert((int)depth.GetValue(null) == 1 && (bool)pending.GetValue(null),
+                    "内层批处理释放不得提前结束外层或清除待刷新状态");
+                inner.Dispose();
+                Assert((int)depth.GetValue(null) == 1,
+                    "重复释放同一批处理不得重复递减深度");
+
+                outer.Dispose();
+                Assert((int)depth.GetValue(null) == 0 && !(bool)pending.GetValue(null) &&
+                    document.GetValue(null) == null,
+                    "最外层批处理释放后必须清空深度、待刷新状态与文档引用");
+                outer.Dispose();
+                endBatch.Invoke(null, null);
+                Assert((int)depth.GetValue(null) == 0,
+                    "没有活动批处理时 EndBatch 不得产生负深度");
+            }
+            finally
+            {
+                if (inner != null)
+                    inner.Dispose();
+                if (outer != null)
+                    outer.Dispose();
+                while ((int)depth.GetValue(null) > 0)
+                    endBatch.Invoke(null, null);
+            }
+            Pass();
+        }
+
         private static void TestToolExecutionTrace()
         {
             Dictionary<string, object> success = new Dictionary<string, object>
@@ -843,6 +977,38 @@ namespace CoreTests
                 "apply_reference_layer_style", "{\"layer\":\"道路\"}", success);
             Assert(done.Status == "done" && done.Summary.Contains("layer=道路"),
                 "成功工具必须显示 done 与真实结果摘要");
+
+            Dictionary<string, object> mixedPayload = new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "result", new Dictionary<string, object>
+                    {
+                        { "applied", 1 }, { "failed", 1 }
+                    }
+                }
+            };
+            ToolExecutionTraceEntry partial = ToolExecutionTrace.Create(
+                "apply_reference_layer_style", "{}", mixedPayload);
+            Assert(partial.Status == "partial", "部分成功部分失败必须显示 partial");
+            Assert(ToolExecutionTrace.ClassifyOutcome(true, new Dictionary<string, object>
+            {
+                { "failed", 1 }
+            }) == "failed", "全部失败的逐项结果不得显示成功");
+            Assert(ToolExecutionTrace.ClassifyOutcome(true, new Dictionary<string, object>
+            {
+                { "unsupported", 1 }
+            }) == "unsupported", "全部不支持的逐项结果必须显示 unsupported");
+            Assert(ToolExecutionTrace.ClassifyOutcome(true, new Dictionary<string, object>
+            {
+                { "applied", 1 }, { "unsupported", 1 }
+            }) == "partial", "部分支持部分不支持必须显示 partial");
+            Assert(ToolExecutionTrace.ClassifyOutcome(true, new Dictionary<string, object>
+            {
+                { "verified", "1" }
+            }) == "done", "verified 计数应识别为已完成工作");
+            Assert(ToolExecutionTrace.ClassifyOutcome(false, new Dictionary<string, object>()) == "failed",
+                "传输失败状态优先于逐项计数");
+
             Assert(ToolExecutionTrace.Format(7, done).Contains("命令 #7") &&
                 ToolExecutionTrace.Format(7, done).Contains("apply_reference_layer_style"),
                 "面板轨迹必须显示命令序号和工具名");
@@ -866,6 +1032,18 @@ namespace CoreTests
             Assert(blockedEntry.Status == "blocked" &&
                 blockedEntry.Summary.Contains("未执行"),
                 "被重复调用护栏拦截的命令不得写成已执行");
+
+            Dictionary<string, object> cancelled = new Dictionary<string, object>
+            {
+                { "ok", false }, { "cancelled", true },
+                { "error", "用户已取消，本次未执行。" }
+            };
+            ToolExecutionTraceEntry cancelledEntry = ToolExecutionTrace.Create(
+                "get_map_info", "{}", cancelled);
+            Assert(cancelledEntry.Status == "blocked" &&
+                cancelledEntry.Summary.Contains("取消") &&
+                cancelledEntry.Summary.Contains("未执行"),
+                "取消后合成的工具响应必须明确标记为未执行");
 
             string longPayload = new string('A', 5000);
             string compact = ToolExecutionTrace.CompactArguments(
@@ -962,6 +1140,25 @@ namespace CoreTests
                 "最后调用工具名错误");
             List<object> recent = (List<object>)stats["recent_calls"];
             Assert(recent.Count == 3, "最近调用应保留 3 项");
+
+            ToolPerformanceStats.Reset();
+            ToolPerformanceStats.Record("apply_reference_layer_style", 10, "partial");
+            ToolPerformanceStats.Record("apply_reference_layer_style", 20, "unsupported");
+            ToolPerformanceStats.Record("get_document", 30, "failed");
+            ToolPerformanceStats.Record("get_document", 40, "done");
+            stats = ToolPerformanceStats.Snapshot();
+            Assert(Convert.ToInt64(stats["failures"]) == 1, "硬失败必须单独统计");
+            Assert(Convert.ToInt64(stats["partial"]) == 1, "部分完成必须单独统计");
+            Assert(Convert.ToInt64(stats["unsupported"]) == 1, "不支持必须单独统计");
+            Assert(Math.Abs(Convert.ToDouble(stats["success_rate"]) - 25.0) < 0.001,
+                "成功率不得包含 partial 或 unsupported");
+            Assert(Convert.ToString(stats["last_outcome"]) == "done", "必须返回最后执行结果");
+            recent = (List<object>)stats["recent_calls"];
+            Dictionary<string, object> partialRecord = (Dictionary<string, object>)recent[0];
+            Dictionary<string, object> unsupportedRecord = (Dictionary<string, object>)recent[1];
+            Assert(Convert.ToString(partialRecord["outcome"]) == "partial" &&
+                Convert.ToString(unsupportedRecord["outcome"]) == "unsupported" &&
+                !Convert.ToBoolean(partialRecord["ok"]), "历史记录必须保留详细结果");
             ToolPerformanceStats.Reset();
             Dictionary<string, object> empty = ToolPerformanceStats.Snapshot();
             Assert(Convert.ToInt64(empty["calls"]) == 0, "重置后统计必须清零");

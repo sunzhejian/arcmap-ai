@@ -213,12 +213,79 @@ namespace ArcMapAI
             if (!String.Equals(a.ElementType, "MapSurroundFrame", StringComparison.Ordinal) ||
                 !String.Equals(b.ElementType, "MapSurroundFrame", StringComparison.Ordinal))
                 return false;
-            string nameA = EffectiveName(a);
-            string nameB = EffectiveName(b);
-            if (nameA.Length == 0 || nameB.Length == 0 ||
-                !String.Equals(nameA, nameB, StringComparison.OrdinalIgnoreCase))
+            return SameElementIdentity(a, b) &&
+                OverlapRatio(a, b) >= DuplicateOverlapThreshold;
+        }
+
+        // Native ArcObjects type is the strongest identity. The localized name
+        // fallback keeps read-only MXD snapshots and simple test models useful
+        // when their surround CLSID was not captured. Do not treat every
+        // MapSurroundFrame as a legend: scale bars and north arrows must remain
+        // distinct, even when one happens to overlap another.
+        public static string MapSurroundKind(string name, string surroundName,
+            string surroundClassId, bool isLegendObject, string knownKind = "")
+        {
+            if (!String.IsNullOrWhiteSpace(knownKind))
+                return knownKind;
+            if (isLegendObject)
+                return "legend";
+            if (!String.IsNullOrWhiteSpace(surroundClassId))
+                return "clsid:" + surroundClassId.Trim().ToUpperInvariant();
+            string value = ((name ?? "") + " " + (surroundName ?? "")).Trim();
+            if (value.IndexOf("图例", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                value.IndexOf("legend", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "legend";
+            if (value.Length == 0)
+                return "";
+            return "named:" + value.ToUpperInvariant();
+        }
+
+        public static bool SameElementIdentity(ReferenceLayoutElementStyle a,
+            ReferenceLayoutElementStyle b)
+        {
+            if (a == null || b == null ||
+                !String.Equals(a.ElementType, b.ElementType, StringComparison.Ordinal))
                 return false;
-            return OverlapRatio(a, b) >= DuplicateOverlapThreshold;
+            if (!String.Equals(a.ElementType, "MapSurroundFrame", StringComparison.Ordinal))
+            {
+                if (String.Equals(a.ElementType, "TextElement", StringComparison.Ordinal))
+                    return String.Equals((a.Text ?? "").Trim(), (b.Text ?? "").Trim(),
+                        StringComparison.Ordinal);
+                return false;
+            }
+            string kindA = MapSurroundKind(a.Name, a.MapSurroundName,
+                a.NativeSurroundClassId, a.IsLegend, a.MapSurroundKind);
+            string kindB = MapSurroundKind(b.Name, b.MapSurroundName,
+                b.NativeSurroundClassId, b.IsLegend, b.MapSurroundKind);
+            return kindA.Length > 0 && String.Equals(kindA, kindB, StringComparison.Ordinal);
+        }
+
+        public static bool ShouldReplaceExistingElement(ReferenceLayoutElementStyle existing,
+            IList<ReferenceLayoutElementStyle> referenceElements)
+        {
+            if (existing == null || referenceElements == null ||
+                String.Equals(existing.ElementType, "MapFrame", StringComparison.Ordinal))
+                return false;
+            if (String.Equals(existing.ElementType, "TextElement", StringComparison.Ordinal))
+            {
+                if (String.IsNullOrWhiteSpace(existing.Text))
+                    return false;
+                foreach (ReferenceLayoutElementStyle reference in referenceElements)
+                    if (SameElementIdentity(existing, reference)) return true;
+                return false;
+            }
+            if (!String.Equals(existing.ElementType, "MapSurroundFrame", StringComparison.Ordinal))
+                return false;
+            foreach (ReferenceLayoutElementStyle reference in referenceElements)
+            {
+                if (!SameElementIdentity(existing, reference))
+                    continue;
+                // Same-kind existing surrounds are stale replicas once a full
+                // reference layout is requested, even if localization renamed
+                // Legend to 图例. Different kinds remain strictly untouched.
+                return true;
+            }
+            return false;
         }
 
         private static bool IsCollisionCandidate(ReferenceLayoutElementStyle a,

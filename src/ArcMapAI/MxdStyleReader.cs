@@ -239,6 +239,13 @@ namespace ArcMapAI
                 if (surround != null)
                 {
                     style.MapSurroundName = surround.Name ?? "";
+                    style.IsLegend = surround is ILegend;
+                    if (style.IsLegend)
+                        style.MapSurroundKind = "legend";
+                    else if (surround is IScaleBar)
+                        style.MapSurroundKind = "scale-bar";
+                    else if (surround is INorthArrow)
+                        style.MapSurroundKind = "north-arrow";
                     if (surround.Map != null)
                         style.MapName = surround.Map.Name;
                     else if (surroundFrame.MapFrame != null && surroundFrame.MapFrame.Map != null)
@@ -266,6 +273,11 @@ namespace ArcMapAI
             else
                 style.NativeError = error;
             return style;
+        }
+
+        internal static ReferenceLayoutElementStyle ReadCurrentLayoutElement(IElement element)
+        {
+            return ReadLayoutElement(element, false);
         }
 
         private static string ElementName(IElement element)

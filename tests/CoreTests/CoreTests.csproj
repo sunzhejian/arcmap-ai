@@ -23,6 +23,13 @@
     <Reference Include="System.Web.Extensions" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\src\ArcMapAI\ArcMapAI.csproj">
+      <Project>{A0D24B60-AB47-4D87-89E8-8F7E9DA1DA30}</Project>
+      <Name>ArcMapAI</Name>
+      <Private>True</Private>
+    </ProjectReference>
+  </ItemGroup>
+  <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="..\..\src\ArcMapAI\AppLog.cs">
       <Link>Source\AppLog.cs</Link>

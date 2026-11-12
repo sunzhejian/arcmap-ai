@@ -296,6 +296,8 @@ namespace ArcMapAI
         public string MapName { get; set; }
         public string MapSurroundName { get; set; }
         public bool MapFrameAssociated { get; set; }
+        public string MapSurroundKind { get; set; }
+        public bool IsLegend { get; set; }
         public string NativeClassId { get; set; }
         public string NativePayload { get; set; }
         public string NativeError { get; set; }
@@ -312,6 +314,7 @@ namespace ArcMapAI
             Color = "";
             MapName = "";
             MapSurroundName = "";
+            MapSurroundKind = "";
         }
 
         public Dictionary<string, object> ToDictionary()
@@ -326,7 +329,8 @@ namespace ArcMapAI
                 { "color", Color ?? "" },
                 { "map_name", MapName ?? "" },
                 { "map_surround_name", MapSurroundName ?? "" },
-                { "map_frame_associated", MapFrameAssociated }
+                { "map_frame_associated", MapFrameAssociated },
+                { "map_surround_kind", MapSurroundKind ?? "" }
             };
             if (HasBounds)
             {

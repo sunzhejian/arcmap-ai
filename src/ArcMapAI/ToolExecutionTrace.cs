@@ -30,7 +30,13 @@ namespace ArcMapAI
                 Convert.ToBoolean(payload["ok"], CultureInfo.InvariantCulture);
             string summary = "工具已执行";
             string status = ok ? "done" : "failed";
-            if (payload != null && payload.ContainsKey("blocked_repetition") &&
+            if (payload != null && payload.ContainsKey("cancelled") &&
+                Convert.ToBoolean(payload["cancelled"], CultureInfo.InvariantCulture))
+            {
+                status = "blocked";
+                summary = "用户已取消，本次未执行";
+            }
+            else if (payload != null && payload.ContainsKey("blocked_repetition") &&
                 Convert.ToBoolean(payload["blocked_repetition"], CultureInfo.InvariantCulture))
             {
                 status = "blocked";
@@ -43,6 +49,7 @@ namespace ArcMapAI
             else if (ok)
             {
                 Dictionary<string, object> result = JsonUtil.Child(payload, "result");
+                status = ClassifyOutcome(true, result);
                 summary = ResultSummary(result);
             }
             return new ToolExecutionTraceEntry
@@ -133,6 +140,33 @@ namespace ArcMapAI
             {
                 return Limit("<参数 JSON 无效>", MaximumPreviewLength);
             }
+        }
+
+        internal static string ClassifyOutcome(bool ok, object result)
+        {
+            if (!ok)
+                return "failed";
+            Dictionary<string, object> values = JsonUtil.AsObject(result);
+            if (values == null)
+                return "done";
+            int applied = Count(values, "applied") + Count(values, "verified") +
+                Count(values, "deduplicated");
+            int failed = Count(values, "failed");
+            int unsupported = Count(values, "unsupported");
+            if (failed > 0)
+                return applied > 0 ? "partial" : "failed";
+            if (unsupported > 0)
+                return applied > 0 ? "partial" : "unsupported";
+            return "done";
+        }
+
+        private static int Count(Dictionary<string, object> values, string key)
+        {
+            object value;
+            if (!values.TryGetValue(key, out value) || value == null)
+                return 0;
+            try { return Math.Max(0, Convert.ToInt32(value, CultureInfo.InvariantCulture)); }
+            catch { return 0; }
         }
 
         private static string ResultSummary(Dictionary<string, object> result)

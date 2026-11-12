@@ -13,6 +13,15 @@ namespace ArcMapAI
     {
         internal const int MaximumPayloadBytes = 1024 * 1024;
 
+        public static string ClassId(object source)
+        {
+            IPersistStream persist = source as IPersistStream;
+            if (persist == null) return "";
+            Guid guid;
+            persist.GetClassID(out guid);
+            return guid.ToString("B");
+        }
+
         public static bool TryWrite(object source, out string classId,
             out string base64, out string error)
         {
@@ -99,22 +108,27 @@ namespace ArcMapAI
             catch (FormatException ex) { throw new ArgumentException("样式载荷不是有效 Base64。", ex); }
             if (bytes.Length == 0 || bytes.Length > MaximumPayloadBytes)
                 throw new ArgumentException("样式载荷为空或超过 1 MB 限制。");
-            Type type = Type.GetTypeFromCLSID(guid, true);
-            object instance = Activator.CreateInstance(type);
-            IPersistStream persist = instance as IPersistStream;
-            if (persist == null)
-                throw new ArgumentException("载荷 CLSID 不是支持的 ArcObjects 持久化对象。");
+            object instance = null;
             IMemoryBlobStream stream = null;
+            bool loaded = false;
             try
             {
+                Type type = Type.GetTypeFromCLSID(guid, true);
+                instance = Activator.CreateInstance(type);
+                IPersistStream persist = instance as IPersistStream;
+                if (persist == null)
+                    throw new ArgumentException("载荷 CLSID 不是支持的 ArcObjects 持久化对象。");
                 stream = new MemoryBlobStreamClass();
                 ((IMemoryBlobStreamVariant)stream).ImportFromVariant(bytes);
                 persist.Load(stream);
+                loaded = true;
                 return instance;
             }
             finally
             {
                 Release(stream);
+                if (!loaded)
+                    Release(instance);
             }
         }
 

@@ -36,6 +36,18 @@ PILOT_COMMAND_FILE = DIST / "v0145-sh-layout-pilot-commands.json"
 PILOT_RESULT_FILE = DIST / "v0145-sh-layout-pilot.json"
 REFERENCE_FILE = DIST / "v0145-sh-reference-native.json"
 
+
+def configure_output(prefix: str) -> None:
+    """Keep independently named real-run evidence without overwriting earlier runs."""
+    global COMMAND_FILE, RESULT_FILE, PILOT_COMMAND_FILE, PILOT_RESULT_FILE, REFERENCE_FILE
+    if not prefix or any(character not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for character in prefix):
+        raise ValueError("证据前缀只能包含字母、数字、连字符和下划线")
+    COMMAND_FILE = DIST / f"{prefix}-replication-commands.json"
+    RESULT_FILE = DIST / f"{prefix}-replication-result.json"
+    PILOT_COMMAND_FILE = DIST / f"{prefix}-layout-pilot-commands.json"
+    PILOT_RESULT_FILE = DIST / f"{prefix}-layout-pilot.json"
+    REFERENCE_FILE = DIST / f"{prefix}-reference-native.json"
+
 COMMANDS: list[dict[str, Any]] = []
 STAGE = "准备"
 
@@ -647,7 +659,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="SH_result.mxd 真机复刻与命令轨迹")
     parser.add_argument("--apply", action="store_true", help="执行完整复刻写入；省略则只读核对")
     parser.add_argument("--layout-only", action="store_true", help="只诊断参考布局写入与回读")
+    parser.add_argument("--output-prefix", default="v0145-sh", help="本轮证据文件前缀，避免覆盖历史证据")
     args = parser.parse_args()
+    configure_output(args.output_prefix)
     if args.apply and args.layout_only:
         parser.error("--apply 与 --layout-only 不能同时使用")
     DIST.mkdir(exist_ok=True)

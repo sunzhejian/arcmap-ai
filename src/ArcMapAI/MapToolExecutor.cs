@@ -29,13 +29,17 @@ namespace ArcMapAI
         };
 
         // Agent tool rounds can invoke several map-changing tools back to back.
-        // Redrawing after every call is the largest source of visible stutter.
-        private static bool _batchMode;
+        // Only the outermost scope may flush; an inner scope must not clear or
+        // prematurely finish its parent's pending refresh.
+        private static readonly object BatchSync = new object();
+        private static int _batchDepth;
         private static bool _batchRefreshPending;
         private static IMxDocument _batchDocument;
 
         public sealed class BatchScope : IDisposable
         {
+            private bool _disposed;
+
             public BatchScope()
             {
                 BeginBatch();
@@ -43,6 +47,9 @@ namespace ArcMapAI
 
             public void Dispose()
             {
+                if (_disposed)
+                    return;
+                _disposed = true;
                 EndBatch();
             }
         }
@@ -52,21 +59,21 @@ namespace ArcMapAI
             // Keep per-call accounting in memory. Writing one synchronous log
             // line to disk for every tool call was measurable UI-thread I/O.
             Stopwatch watch = Stopwatch.StartNew();
-            bool ok = false;
+            string outcome = "failed";
             try
             {
                 object result = ExecuteCore(tool, args);
-                ok = true;
+                outcome = ToolExecutionTrace.ClassifyOutcome(true, result);
                 return result;
             }
             finally
             {
                 watch.Stop();
                 double elapsed = watch.Elapsed.TotalMilliseconds;
-                ToolPerformanceStats.Record(tool, elapsed, ok);
-                if (!ok || elapsed >= ToolPerformanceStats.SlowCallMilliseconds)
+                ToolPerformanceStats.Record(tool, elapsed, outcome);
+                if (outcome != "done" || elapsed >= ToolPerformanceStats.SlowCallMilliseconds)
                 {
-                    AppLog.Info("tool", tool + " ok=" + ok + " " +
+                    AppLog.Info("tool", tool + " outcome=" + outcome + " " +
                         elapsed.ToString("0.0", CultureInfo.InvariantCulture) + "ms");
                 }
             }
@@ -121,25 +128,38 @@ namespace ArcMapAI
 
         public static void BeginBatch()
         {
-            _batchMode = true;
-            _batchRefreshPending = false;
-            _batchDocument = null;
+            lock (BatchSync)
+            {
+                _batchDepth++;
+                if (_batchDepth == 1)
+                {
+                    _batchRefreshPending = false;
+                    _batchDocument = null;
+                }
+            }
         }
 
         public static void EndBatch()
         {
-            bool pending = _batchRefreshPending;
-            IMxDocument document = _batchDocument;
-            _batchMode = false;
-            _batchRefreshPending = false;
-            _batchDocument = null;
-            if (!pending || document == null)
+            IMxDocument document = null;
+            lock (BatchSync)
+            {
+                if (_batchDepth <= 0)
+                    return;
+                _batchDepth--;
+                if (_batchDepth > 0)
+                    return;
+                if (_batchRefreshPending)
+                    document = _batchDocument;
+                _batchRefreshPending = false;
+                _batchDocument = null;
+            }
+            if (document == null)
                 return;
             try
             {
-                if (document.ActiveView != null)
-                    document.ActiveView.Refresh();
-                document.UpdateContents();
+                // LlmAgent resumes on ArcMap's UI synchronization context.
+                RefreshDocument(document);
             }
             catch (Exception ex)
             {
@@ -156,11 +176,14 @@ namespace ArcMapAI
         {
             if (document == null)
                 return;
-            if (_batchMode)
+            lock (BatchSync)
             {
-                _batchDocument = document;
-                _batchRefreshPending = true;
-                return;
+                if (_batchDepth > 0)
+                {
+                    _batchDocument = document;
+                    _batchRefreshPending = true;
+                    return;
+                }
             }
             if (document.ActiveView != null)
                 document.ActiveView.Refresh();

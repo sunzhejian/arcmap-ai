@@ -24,6 +24,8 @@ namespace ArcMapAI
         public string Color { get; set; }
         public string MapName { get; set; }
         public string MapSurroundName { get; set; }
+        public string MapSurroundKind { get; set; }
+        public bool IsLegend { get; set; }
         public bool HasMapScale { get; set; }
         public double MapScale { get; set; }
         public string NativeClassId { get; set; }
@@ -44,6 +46,7 @@ namespace ArcMapAI
         public bool DeduplicateOverlaps { get; set; }
         public int EnforcedGeometryCount { get; set; }
         public LayoutOverlapReport OverlapReport { get; set; }
+        public List<ReferenceLayoutElementStyle> ReferenceElements { get; set; }
         public List<ReferenceLayoutElementPlan> Elements { get; set; }
         public List<ReferenceStyleApplyStep> Steps { get; set; }
 
@@ -53,6 +56,7 @@ namespace ArcMapAI
             PageUnits = "";
             DeduplicateOverlaps = true;
             OverlapReport = new LayoutOverlapReport();
+            ReferenceElements = new List<ReferenceLayoutElementStyle>();
             Elements = new List<ReferenceLayoutElementPlan>();
             Steps = new List<ReferenceStyleApplyStep>();
         }
@@ -111,6 +115,8 @@ namespace ArcMapAI
                     Color = source.Color ?? "",
                     MapName = source.MapName ?? "",
                     MapSurroundName = source.MapSurroundName ?? "",
+                    MapSurroundKind = source.MapSurroundKind ?? "",
+                    IsLegend = source.IsLegend,
                     HasMapScale = source.HasMapScale,
                     MapScale = source.MapScale,
                     NativeClassId = source.NativeClassId ?? "",
@@ -170,6 +176,7 @@ namespace ArcMapAI
                 plan.Steps.Add(Step(item.ElementType == "MapFrame" ? "map-frame" : "layout-element",
                     target, status, referenceValue, reason));
                 plan.Elements.Add(item);
+                plan.ReferenceElements.Add(source);
             }
             return plan;
         }

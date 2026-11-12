@@ -151,6 +151,9 @@ namespace ArcMapAI
                 {
                 foreach (object callObject in toolCalls)
                 {
+                    // Every assistant tool_call must receive a tool response, even
+                    // when cancellation prevents the remaining calls from running.
+                    bool cancelled = cancellationToken.IsCancellationRequested;
                     Dictionary<string, object> call = JsonUtil.AsObject(callObject);
                     Dictionary<string, object> function = JsonUtil.Child(call, "function");
                     string name = function == null ? "" : JsonUtil.String(function, "name", "");
@@ -158,12 +161,25 @@ namespace ArcMapAI
                     string argumentsJson = function == null ? "{}" : JsonUtil.String(function, "arguments", "{}");
                     Dictionary<string, object> arguments = null;
                     string argumentError = null;
-                    try { arguments = JsonUtil.Object(argumentsJson) ?? new Dictionary<string, object>(); }
-                    catch (Exception ex) { argumentError = "工具参数不是有效 JSON 对象: " + ex.Message; }
-                    progress.Report("执行 ArcMap 工具: " + name);
-                    ToolCallRepetition repetition = callGuard.Check(name, arguments);
+                    ToolCallRepetition repetition = null;
+                    if (!cancelled)
+                    {
+                        try { arguments = JsonUtil.Object(argumentsJson) ?? new Dictionary<string, object>(); }
+                        catch (Exception ex) { argumentError = "工具参数不是有效 JSON 对象: " + ex.Message; }
+                        progress.Report("执行 ArcMap 工具: " + name);
+                        repetition = callGuard.Check(name, arguments);
+                    }
                     object toolPayload;
-                    if (repetition.LimitReached)
+                    if (cancelled || cancellationToken.IsCancellationRequested)
+                    {
+                        toolPayload = new Dictionary<string, object>
+                        {
+                            { "ok", false },
+                            { "cancelled", true },
+                            { "error", "用户已取消，本次未执行。" }
+                        };
+                    }
+                    else if (repetition.LimitReached)
                     {
                         toolPayload = new Dictionary<string, object>
                         {
@@ -186,6 +202,8 @@ namespace ArcMapAI
                         }
                         catch (Exception ex)
                         {
+                            if (ex is OperationCanceledException && cancellationToken.IsCancellationRequested)
+                                throw;
                             toolPayload = new Dictionary<string, object> { { "ok", false }, { "error", ex.GetBaseException().Message } };
                         }
                     }
@@ -203,6 +221,7 @@ namespace ArcMapAI
                     });
                 }
                 }
+                cancellationToken.ThrowIfCancellationRequested();
                 completedToolRounds++;
                 round++;
             }

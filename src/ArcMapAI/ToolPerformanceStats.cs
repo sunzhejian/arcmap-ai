@@ -10,6 +10,7 @@ namespace ArcMapAI
     {
         public string Tool { get; set; }
         public bool Ok { get; set; }
+        public string Outcome { get; set; }
         public double ElapsedMs { get; set; }
         public DateTime Utc { get; set; }
     }
@@ -24,28 +25,41 @@ namespace ArcMapAI
         private static readonly List<ToolPerformanceRecord> Recent = new List<ToolPerformanceRecord>();
         private static long _calls;
         private static long _failures;
+        private static long _partial;
+        private static long _unsupported;
         private static long _slowCalls;
         private static double _totalMs;
         private static double _maxMs;
         private static string _lastTool = "";
         private static double _lastMs;
         private static bool _lastOk;
+        private static string _lastOutcome = "";
         private static DateTime _lastUtc = DateTime.MinValue;
 
         public static void Record(string tool, double elapsedMs, bool ok)
         {
+            Record(tool, elapsedMs, ok ? "done" : "failed");
+        }
+
+        public static void Record(string tool, double elapsedMs, string outcome)
+        {
+            if (outcome != "done" && outcome != "partial" && outcome != "unsupported")
+                outcome = "failed";
             if (!DoubleIsFinite(elapsedMs) || elapsedMs < 0)
                 elapsedMs = 0;
             lock (Sync)
             {
                 _calls++;
-                if (!ok) _failures++;
+                if (outcome == "failed") _failures++;
+                else if (outcome == "partial") _partial++;
+                else if (outcome == "unsupported") _unsupported++;
                 if (elapsedMs >= SlowCallMilliseconds) _slowCalls++;
                 _totalMs += elapsedMs;
                 if (elapsedMs > _maxMs) _maxMs = elapsedMs;
                 _lastTool = tool ?? "";
                 _lastMs = elapsedMs;
-                _lastOk = ok;
+                _lastOk = outcome == "done";
+                _lastOutcome = outcome;
                 _lastUtc = DateTime.UtcNow;
                 Durations.Enqueue(elapsedMs);
                 while (Durations.Count > MaximumSamples)
@@ -53,7 +67,8 @@ namespace ArcMapAI
                 Recent.Add(new ToolPerformanceRecord
                 {
                     Tool = tool ?? "",
-                    Ok = ok,
+                    Ok = outcome == "done",
+                    Outcome = outcome,
                     ElapsedMs = elapsedMs,
                     Utc = _lastUtc
                 });
@@ -86,6 +101,7 @@ namespace ArcMapAI
                     {
                         { "tool", record.Tool },
                         { "ok", record.Ok },
+                        { "outcome", record.Outcome },
                         { "elapsed_ms", Math.Round(record.ElapsedMs, 2, MidpointRounding.AwayFromZero) },
                         { "utc", record.Utc.ToString("o", CultureInfo.InvariantCulture) }
                     });
@@ -94,10 +110,13 @@ namespace ArcMapAI
                 {
                     { "calls", _calls },
                     { "failures", _failures },
+                    { "partial", _partial },
+                    { "unsupported", _unsupported },
                     { "slow_calls", _slowCalls },
                     { "slow_threshold_ms", SlowCallMilliseconds },
                     { "success_rate", _calls > 0
-                        ? Math.Round((_calls - _failures) * 100.0 / _calls, 2, MidpointRounding.AwayFromZero)
+                        ? Math.Round((_calls - _failures - _partial - _unsupported) * 100.0 / _calls,
+                            2, MidpointRounding.AwayFromZero)
                         : 100.0 },
                     { "mean_ms", Math.Round(mean, 2, MidpointRounding.AwayFromZero) },
                     { "p95_ms", Math.Round(p95, 2, MidpointRounding.AwayFromZero) },
@@ -105,6 +124,7 @@ namespace ArcMapAI
                     { "rolling_samples", Durations.Count },
                     { "last_tool", _lastTool },
                     { "last_ok", _lastOk },
+                    { "last_outcome", _lastOutcome },
                     { "last_elapsed_ms", Math.Round(_lastMs, 2, MidpointRounding.AwayFromZero) },
                     { "last_utc", _lastUtc == DateTime.MinValue
                         ? "" : _lastUtc.ToString("o", CultureInfo.InvariantCulture) },
@@ -121,12 +141,15 @@ namespace ArcMapAI
                 Recent.Clear();
                 _calls = 0;
                 _failures = 0;
+                _partial = 0;
+                _unsupported = 0;
                 _slowCalls = 0;
                 _totalMs = 0;
                 _maxMs = 0;
                 _lastTool = "";
                 _lastMs = 0;
                 _lastOk = false;
+                _lastOutcome = "";
                 _lastUtc = DateTime.MinValue;
             }
         }
