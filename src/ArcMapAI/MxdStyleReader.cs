@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using ESRI.ArcGIS.ArcMapUI;
 using ESRI.ArcGIS.Carto;
+using ESRI.ArcGIS.DataSourcesRaster;
 using ESRI.ArcGIS.Display;
 using ESRI.ArcGIS.esriSystem;
 using ESRI.ArcGIS.Geodatabase;
@@ -404,14 +405,218 @@ namespace ArcMapAI
             }
             else if (layer is IRasterLayer)
             {
-                snapshot.UnsupportedRendererCount++;
-                style.Renderer = new ReferenceRendererStyle
-                {
-                    RendererType = "raster",
-                    UnsupportedReason = "栅格 renderer 的色带/拉伸参数暂未纳入本版高保真读取。"
-                };
+                style.Renderer = ReadRasterRenderer((IRasterLayer)layer, snapshot);
             }
             frame.Layers.Add(style);
+        }
+
+        // Only the stretch-color-ramp raster renderer is read. Anything else
+        // keeps an explicit unsupported reason: a raster layer must never be
+        // reported as replicated when its colour ramp was not captured.
+        private static ReferenceRendererStyle ReadRasterRenderer(IRasterLayer rasterLayer,
+            ReferenceStyleSnapshot snapshot)
+        {
+            ReferenceRendererStyle result = new ReferenceRendererStyle { RendererType = "raster" };
+            try
+            {
+                IRasterBandCollection bands = rasterLayer.Raster as IRasterBandCollection;
+                result.BandCount = bands == null ? 0 : bands.Count;
+            }
+            catch { }
+
+            IRasterRenderer renderer = null;
+            try { renderer = rasterLayer.Renderer; }
+            catch { }
+            if (renderer == null)
+            {
+                snapshot.UnsupportedRendererCount++;
+                result.RasterRendererKind = "none";
+                result.UnsupportedReason = "栅格图层没有可读取的 renderer，保持原显示不变。";
+                return result;
+            }
+
+            IRasterStretchColorRampRenderer stretchRenderer =
+                renderer as IRasterStretchColorRampRenderer;
+            if (stretchRenderer == null)
+            {
+                snapshot.UnsupportedRendererCount++;
+                result.RasterRendererKind = RasterRendererKindName(renderer);
+                result.UnsupportedReason = "本版只读取与写入拉伸色带（stretch-color-ramp）栅格 renderer；" +
+                    "当前为 " + result.RasterRendererKind + "，保持原显示不变。";
+                return result;
+            }
+
+            result.RasterRendererKind = "stretch-color-ramp";
+            try { result.BandIndex = stretchRenderer.BandIndex; }
+            catch { }
+
+            IRasterStretch stretch = renderer as IRasterStretch;
+            if (stretch != null)
+            {
+                try { result.StretchType = stretch.StretchType.ToString(); }
+                catch { }
+                try { result.HasInvert = true; result.Invert = stretch.Invert; }
+                catch { }
+                try { result.HasStandardDeviations = true; result.StandardDeviations = stretch.StandardDeviationsParam; }
+                catch { }
+            }
+
+            try
+            {
+                IColorRamp ramp = stretchRenderer.ColorRamp;
+                result.ColorRampKind = ColorRampKindName(ramp);
+                string rampError;
+                result.ColorRampColors = ReadColorRampColors(ramp, out rampError);
+                result.ColorRampError = rampError;
+            }
+            catch (Exception ex)
+            {
+                result.ColorRampError = "色带读取异常: " + ex.GetBaseException().Message;
+            }
+
+            if (String.IsNullOrEmpty(result.StretchType))
+            {
+                snapshot.UnsupportedRendererCount++;
+                result.UnsupportedReason = "栅格拉伸类型未能读取，不猜测拉伸方式，保持原显示不变。";
+            }
+            else if (result.ColorRampColors.Count < 2)
+            {
+                snapshot.UnsupportedRendererCount++;
+                result.UnsupportedReason = "栅格色带颜色未能读取（" +
+                    (String.IsNullOrEmpty(result.ColorRampKind) ? "unknown" : result.ColorRampKind) +
+                    "），不猜测色带，保持原显示不变。" +
+                    (String.IsNullOrEmpty(result.ColorRampError) ? "" : "诊断: " + result.ColorRampError);
+            }
+            return result;
+        }
+
+        private static string RasterRendererKindName(IRasterRenderer renderer)
+        {
+            if (renderer is IRasterRGBRenderer) return "rgb";
+            if (renderer is IRasterUniqueValueRenderer) return "unique-value";
+            if (renderer is IRasterClassifyColorRampRenderer) return "classify-color-ramp";
+            if (renderer is IRasterDiscreteColorRenderer) return "discrete-color";
+            return "other";
+        }
+
+        private static string ColorRampKindName(IColorRamp ramp)
+        {
+            if (ramp == null) return "";
+            if (ramp is IAlgorithmicColorRamp) return "algorithmic";
+            if (ramp is IMultiPartColorRamp) return "multi-part";
+            if (ramp is IPresetColorRamp) return "preset";
+            if (ramp is IRandomColorRamp) return "random";
+            return "other";
+        }
+
+        // Algorithmic ramps expose their exact endpoints, which round-trips with
+        // the writer. Multi-part ramps are read part by part; any other ramp
+        // kind is sampled through IColorRamp so a bounded, honest colour list
+        // is still produced. Every failure is recorded instead of guessed.
+        private static List<string> ReadColorRampColors(IColorRamp ramp, out string error)
+        {
+            List<string> colors = new List<string>();
+            error = "";
+            if (ramp == null)
+            {
+                error = "色带为空";
+                return colors;
+            }
+            IAlgorithmicColorRamp algorithmic = ramp as IAlgorithmicColorRamp;
+            if (algorithmic != null)
+            {
+                AddRampColor(colors, algorithmic.FromColor);
+                AddRampColor(colors, algorithmic.ToColor);
+                return colors;
+            }
+
+            IMultiPartColorRamp multi = ramp as IMultiPartColorRamp;
+            if (multi != null)
+            {
+                int parts = 0;
+                try
+                {
+                    // IMultiPartColorRamp exposes get_Ramp(index) but no count;
+                    // probe a bounded number of parts and stop at the first miss.
+                    for (int index = 0; index < 8; index++)
+                    {
+                        IColorRamp part;
+                        try { part = multi.get_Ramp(index); }
+                        catch { break; }
+                        if (part == null)
+                            break;
+                        parts++;
+                        IAlgorithmicColorRamp partAlgorithmic = part as IAlgorithmicColorRamp;
+                        if (partAlgorithmic == null)
+                            continue;
+                        AddRampColor(colors, partAlgorithmic.FromColor);
+                        AddRampColor(colors, partAlgorithmic.ToColor);
+                        if (colors.Count >= 8)
+                            break;
+                    }
+                    if (colors.Count >= 2)
+                        return colors;
+                    error = "multi-part 分段端点不足 2 个（parts=" + parts + "）";
+                }
+                catch (Exception ex)
+                {
+                    error = "multi-part: " + ex.GetBaseException().Message;
+                }
+            }
+
+            try
+            {
+                int size = ramp.Size;
+                if (size > 0)
+                {
+                    int step = Math.Max(1, size / 8);
+                    for (int index = 0; index < size && colors.Count < 8; index += step)
+                        AddRampColor(colors, ramp.get_Color(index));
+                }
+                if (colors.Count >= 2)
+                    return colors;
+                error = error.Length == 0 ? "采样颜色不足 2 个（size=" + size + "）" : error;
+            }
+            catch (Exception ex)
+            {
+                error = (error.Length == 0 ? "" : error + "；") +
+                    "sample: " + ex.GetBaseException().Message;
+            }
+
+            try
+            {
+                bool created;
+                ramp.CreateRamp(out created);
+                int size = ramp.Size;
+                if (size > 0)
+                {
+                    int step = Math.Max(1, size / 8);
+                    for (int index = 0; index < size && colors.Count < 8; index += step)
+                        AddRampColor(colors, ramp.get_Color(index));
+                }
+                if (colors.Count < 2)
+                    error = (error.Length == 0 ? "" : error + "；") +
+                        "create+sample 颜色不足 2 个（size=" + size + "，created=" + created + "）";
+            }
+            catch (Exception ex)
+            {
+                error = (error.Length == 0 ? "" : error + "；") +
+                    "create+sample: " + ex.GetBaseException().Message;
+            }
+            return colors;
+        }
+
+        private static void AddRampColor(List<string> colors, IColor color)
+        {
+            if (color == null)
+                return;
+            try
+            {
+                string hex = ArcObjectPayload.ColorToHex(color);
+                if (!String.IsNullOrEmpty(hex) && !colors.Contains(hex))
+                    colors.Add(hex);
+            }
+            catch { }
         }
 
         private static string LayerTypeName(ILayer layer)

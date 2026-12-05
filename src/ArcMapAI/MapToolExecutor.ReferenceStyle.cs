@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using ESRI.ArcGIS.ArcMapUI;
 using ESRI.ArcGIS.Carto;
+using ESRI.ArcGIS.DataSourcesRaster;
 using ESRI.ArcGIS.Display;
 using ESRI.ArcGIS.Geodatabase;
 using ESRI.ArcGIS.Geometry;
@@ -29,6 +30,22 @@ namespace ArcMapAI
         {
             ReferenceStyleApplyPlan plan = ReferenceStyleApplyPlan.Parse(args);
             ILayer layer = FindLayer(document.FocusMap, plan.TargetLayer).Layer;
+            IRasterLayer rasterLayer = layer as IRasterLayer;
+            if (plan.RendererType == "raster")
+            {
+                if (rasterLayer == null || rasterLayer.Raster == null)
+                {
+                    foreach (ReferenceStyleApplyStep step in plan.Steps)
+                    {
+                        if (step.Status != "pending")
+                            continue;
+                        step.Status = "unsupported";
+                        step.Reason = "参考是栅格 renderer，但当前图层不是可渲染的栅格图层；保持原显示不变。";
+                    }
+                    return BuildApplyResult(plan, layer, false);
+                }
+                return ApplyReferenceRasterLayerStyle(document, layer, rasterLayer, plan);
+            }
             IFeatureLayer featureLayer = layer as IFeatureLayer;
             IGeoFeatureLayer geoLayer = layer as IGeoFeatureLayer;
             if (featureLayer == null || geoLayer == null || featureLayer.FeatureClass == null)
@@ -170,6 +187,120 @@ namespace ArcMapAI
             step.ActualValue = actualValue ?? "";
             if (!String.IsNullOrEmpty(reason))
                 step.Reason = reason;
+        }
+
+        // Raster layers only accept visibility, transparency and the stretch
+        // colour-ramp renderer. Labels and vector symbols do not apply and are
+        // reported as unsupported instead of being silently dropped.
+        private object ApplyReferenceRasterLayerStyle(IMxDocument document, ILayer layer,
+            IRasterLayer rasterLayer, ReferenceStyleApplyPlan plan)
+        {
+            bool rendererApplied = false;
+            foreach (ReferenceStyleApplyStep step in plan.Steps)
+            {
+                try
+                {
+                    switch (step.Category)
+                    {
+                        case "visibility":
+                            layer.Visible = plan.Visible;
+                            MarkApplied(step, "visible=" + layer.Visible, "");
+                            break;
+                        case "transparency":
+                            ILayerEffects effects = layer as ILayerEffects;
+                            if (effects == null || !effects.SupportsTransparency)
+                                throw new NotSupportedException("当前栅格图层不支持透明度设置。");
+                            effects.Transparency = (short)plan.Transparency;
+                            MarkApplied(step, "transparency=" + effects.Transparency, "");
+                            break;
+                        case "renderer":
+                            if (step.Status != "pending")
+                                break;
+                            string unsupportedReason;
+                            string detail = BuildReferenceRasterRenderer(rasterLayer, plan,
+                                out unsupportedReason);
+                            if (unsupportedReason != null)
+                            {
+                                step.Status = "unsupported";
+                                step.Reason = unsupportedReason;
+                            }
+                            else
+                            {
+                                rendererApplied = true;
+                                MarkApplied(step, detail, "");
+                            }
+                            break;
+                        default:
+                            if (step.Status == "pending")
+                            {
+                                step.Status = "unsupported";
+                                step.Reason = "栅格图层不适用该类别（" + step.Category +
+                                    "），保持原显示不变。";
+                            }
+                            break;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    step.Status = "failed";
+                    step.Reason = ex.Message;
+                    if (step.Category == "renderer")
+                        AppLog.Error("apply-reference-raster-renderer", ex);
+                }
+            }
+
+            if (plan.Refresh)
+                RefreshDocument(document);
+            return BuildApplyResult(plan, layer, rendererApplied);
+        }
+
+        private static string BuildReferenceRasterRenderer(IRasterLayer rasterLayer,
+            ReferenceStyleApplyPlan plan, out string unsupportedReason)
+        {
+            unsupportedReason = null;
+            if (plan.ColorRampColors.Count < 2)
+            {
+                unsupportedReason = "参考色带可解析颜色不足 2 个，不猜测色带。";
+                return "";
+            }
+            IRasterBandCollection bands = rasterLayer.Raster as IRasterBandCollection;
+            if (bands != null && plan.BandIndex >= bands.Count)
+            {
+                unsupportedReason = "当前栅格只有 " + bands.Count + " 个波段，参考 band_index=" +
+                    plan.BandIndex + " 超出范围；未修改 renderer。";
+                return "";
+            }
+            esriRasterStretchTypesEnum stretchType;
+            try
+            {
+                stretchType = (esriRasterStretchTypesEnum)Enum.Parse(
+                    typeof(esriRasterStretchTypesEnum), plan.StretchType, true);
+            }
+            catch
+            {
+                unsupportedReason = "参考 stretch_type 无法解析: " + plan.StretchType +
+                    "；未修改 renderer。";
+                return "";
+            }
+
+            IRasterStretchColorRampRenderer stretchRenderer =
+                new RasterStretchColorRampRendererClass();
+            IRasterRenderer renderer = (IRasterRenderer)stretchRenderer;
+            renderer.Raster = rasterLayer.Raster;
+            renderer.Update();
+            stretchRenderer.BandIndex = plan.BandIndex;
+            stretchRenderer.ColorRamp = BuildColorRamp(plan.ColorRampColors, 255);
+            IRasterStretch stretch = (IRasterStretch)renderer;
+            stretch.StretchType = stretchType;
+            if (plan.HasInvert)
+                stretch.Invert = plan.Invert;
+            if (plan.HasStandardDeviations &&
+                stretchType == esriRasterStretchTypesEnum.esriRasterStretch_StandardDeviations)
+                stretch.StandardDeviationsParam = plan.StandardDeviations;
+            rasterLayer.Renderer = renderer;
+            return "stretch-color-ramp；band_index=" + plan.BandIndex +
+                "；stretch_type=" + plan.StretchType +
+                "；colors=" + String.Join(",", plan.ColorRampColors.ToArray());
         }
 
         private static string BuildReferenceRenderer(IFeatureLayer featureLayer,

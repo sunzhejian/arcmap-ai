@@ -55,6 +55,7 @@ namespace CoreTests
                 TestReferenceStyleChecklist();
                 TestReferenceStyleApplyPlan();
                 TestReferenceLayoutApplyPlan();
+                TestReferenceRasterApplyPlan();
                 TestLayoutOverlapResolver();
                 TestReferenceSnapshotCache();
                 TestToolPerformanceStats();
@@ -1163,6 +1164,161 @@ namespace CoreTests
                     existingTitle, new List<ReferenceLayoutElementStyle> { otherTitle }),
                 "不同文本标题不得被替换");
 
+            Pass();
+        }
+
+        private static void TestReferenceRasterApplyPlan()
+        {
+            // A fully readable stretch-color-ramp raster reference must plan a
+            // pending renderer write with normalized colours.
+            Dictionary<string, object> raster = new Dictionary<string, object>
+            {
+                { "renderer_type", "raster" },
+                { "raster_renderer_kind", "stretch-color-ramp" },
+                { "band_index", 0 },
+                { "band_count", 1 },
+                { "stretch_type", "esriRasterStretch_MinimumMaximum" },
+                { "color_ramp_kind", "algorithmic" },
+                { "color_ramp_colors", new List<object> { "#abc", "440154" } },
+                { "invert", true },
+                { "standard_deviations", 2.5 }
+            };
+            ReferenceStyleApplyPlan plan = ReferenceStyleApplyPlan.Parse(
+                new Dictionary<string, object>
+                {
+                    { "layer_style", new Dictionary<string, object>
+                        {
+                            { "name", "高程" },
+                            { "renderer", raster }
+                        }
+                    }
+                });
+            Assert(plan.RendererType == "raster", "栅格 renderer 类型必须保留为 raster");
+            Assert(plan.RasterRendererKind == "stretch-color-ramp",
+                "拉伸色带类型必须原样传递");
+            Assert(plan.BandIndex == 0 && plan.BandCount == 1, "波段信息必须原样传递");
+            Assert(plan.StretchType == "esriRasterStretch_MinimumMaximum",
+                "拉伸类型必须保留原始枚举名");
+            Assert(plan.ColorRampColors.Count == 2 &&
+                plan.ColorRampColors[0] == "#AABBCC" &&
+                plan.ColorRampColors[1] == "#440154",
+                "色带颜色必须规范化为 #RRGGBB");
+            Assert(plan.HasInvert && plan.Invert, "invert 必须原样传递");
+            Assert(plan.HasStandardDeviations && plan.StandardDeviations == 2.5,
+                "标准差参数必须原样传递");
+            Assert(plan.Steps.Count == 1 && plan.Steps[0].Category == "renderer" &&
+                plan.Steps[0].Status == "pending",
+                "可读取的拉伸色带栅格必须计划为 pending 写入");
+
+            // An unreadable raster renderer keeps its reason and stays unsupported.
+            Dictionary<string, object> unreadable = new Dictionary<string, object>
+            {
+                { "renderer_type", "raster" },
+                { "raster_renderer_kind", "unique-value" },
+                { "unsupported_reason", "本版只读取与写入拉伸色带。" }
+            };
+            ReferenceStyleApplyPlan blocked = ReferenceStyleApplyPlan.Parse(
+                new Dictionary<string, object>
+                {
+                    { "layer_style", new Dictionary<string, object>
+                        {
+                            { "name", "高程" },
+                            { "renderer", unreadable }
+                        }
+                    }
+                });
+            Assert(blocked.Steps.Count == 1 && blocked.Steps[0].Status == "unsupported" &&
+                blocked.Steps[0].Reason.Contains("拉伸色带"),
+                "带 unsupported_reason 的栅格必须保持 unsupported 且保留原因");
+
+            // A raster renderer without a stretch type must never be guessed.
+            Dictionary<string, object> noStretch = new Dictionary<string, object>
+            {
+                { "renderer_type", "raster" },
+                { "raster_renderer_kind", "stretch-color-ramp" },
+                { "color_ramp_colors", new List<object> { "#000000", "#FFFFFF" } }
+            };
+            ReferenceStyleApplyPlan missingStretch = ReferenceStyleApplyPlan.Parse(
+                new Dictionary<string, object>
+                {
+                    { "layer_style", new Dictionary<string, object>
+                        {
+                            { "name", "高程" },
+                            { "renderer", noStretch }
+                        }
+                    }
+                });
+            Assert(missingStretch.Steps[0].Status == "unsupported" &&
+                missingStretch.Steps[0].Reason.Contains("stretch_type"),
+                "缺少拉伸类型时不得猜测，必须标 unsupported");
+
+            // Fewer than two parseable colours must not be guessed either.
+            Dictionary<string, object> oneColor = new Dictionary<string, object>
+            {
+                { "renderer_type", "raster" },
+                { "raster_renderer_kind", "stretch-color-ramp" },
+                { "stretch_type", "esriRasterStretch_NONE" },
+                { "color_ramp_colors", new List<object> { "not-a-color" } }
+            };
+            ReferenceStyleApplyPlan missingColors = ReferenceStyleApplyPlan.Parse(
+                new Dictionary<string, object>
+                {
+                    { "layer_style", new Dictionary<string, object>
+                        {
+                            { "name", "高程" },
+                            { "renderer", oneColor }
+                        }
+                    }
+                });
+            Assert(missingColors.Steps[0].Status == "unsupported" &&
+                missingColors.Steps[0].Reason.Contains("色带"),
+                "可解析颜色不足 2 个时必须标 unsupported，不得猜测色带");
+
+            // Non-stretch raster kinds stay unsupported even without a reason.
+            Dictionary<string, object> rgb = new Dictionary<string, object>
+            {
+                { "renderer_type", "raster" },
+                { "raster_renderer_kind", "rgb" },
+                { "stretch_type", "esriRasterStretch_NONE" },
+                { "color_ramp_colors", new List<object> { "#000000", "#FFFFFF" } }
+            };
+            ReferenceStyleApplyPlan rgbPlan = ReferenceStyleApplyPlan.Parse(
+                new Dictionary<string, object>
+                {
+                    { "layer_style", new Dictionary<string, object>
+                        {
+                            { "name", "影像" },
+                            { "renderer", rgb }
+                        }
+                    }
+                });
+            Assert(rgbPlan.Steps[0].Status == "unsupported" &&
+                rgbPlan.Steps[0].Reason.Contains("stretch-color-ramp"),
+                "非拉伸色带栅格类型必须标 unsupported");
+
+            // Colour lists stay bounded at eight entries.
+            List<object> many = new List<object>();
+            for (int index = 0; index < 12; index++)
+                many.Add("#" + index.ToString("X6"));
+            Dictionary<string, object> tooMany = new Dictionary<string, object>
+            {
+                { "renderer_type", "raster" },
+                { "raster_renderer_kind", "stretch-color-ramp" },
+                { "stretch_type", "esriRasterStretch_NONE" },
+                { "color_ramp_colors", many }
+            };
+            ReferenceStyleApplyPlan bounded = ReferenceStyleApplyPlan.Parse(
+                new Dictionary<string, object>
+                {
+                    { "layer_style", new Dictionary<string, object>
+                        {
+                            { "name", "高程" },
+                            { "renderer", tooMany }
+                        }
+                    }
+                });
+            Assert(bounded.ColorRampColors.Count == 8,
+                "色带颜色必须有界，最多保留 8 个");
             Pass();
         }
 

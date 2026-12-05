@@ -106,6 +106,17 @@ namespace ArcMapAI
         public List<ReferenceStyleLabelPlan> Labels { get; set; }
         public List<ReferenceStyleApplyStep> Steps { get; set; }
 
+        // Raster renderer plan fields (stretch-color-ramp only).
+        public string RasterRendererKind { get; set; }
+        public int BandIndex { get; set; }
+        public int BandCount { get; set; }
+        public string StretchType { get; set; }
+        public bool HasInvert { get; set; }
+        public bool Invert { get; set; }
+        public bool HasStandardDeviations { get; set; }
+        public double StandardDeviations { get; set; }
+        public List<string> ColorRampColors { get; set; }
+
         public ReferenceStyleApplyPlan()
         {
             TargetLayer = "";
@@ -117,6 +128,9 @@ namespace ArcMapAI
             Steps = new List<ReferenceStyleApplyStep>();
             ApplyLabels = true;
             Refresh = true;
+            RasterRendererKind = "";
+            StretchType = "";
+            ColorRampColors = new List<string>();
         }
 
         public static ReferenceStyleApplyPlan Parse(IDictionary<string, object> args)
@@ -176,10 +190,14 @@ namespace ArcMapAI
                 plan.RendererType = JsonUtil.String(renderer, "renderer_type", "").Trim();
                 plan.RendererField = JsonUtil.String(renderer, "field", "").Trim();
                 string unsupported = JsonUtil.String(renderer, "unsupported_reason", "").Trim();
-                if (unsupported.Length > 0)
+                if (plan.RendererType == "raster")
+                {
+                    ParseRasterRenderer(plan, renderer, unsupported);
+                }
+                else if (unsupported.Length > 0)
                     plan.Steps.Add(Step("renderer", plan.TargetLayer, "unsupported",
                         plan.RendererType, unsupported));
-                else if (plan.RendererType == "raster" || plan.RendererType == "unsupported" ||
+                else if (plan.RendererType == "unsupported" ||
                     (plan.RendererType != "simple" && plan.RendererType != "unique-values" &&
                      plan.RendererType != "class-breaks"))
                     plan.Steps.Add(Step("renderer", plan.TargetLayer, "unsupported",
@@ -268,6 +286,61 @@ namespace ArcMapAI
                         "先核对字段存在，再按参考恢复标注并验证 WhereClause。"));
             }
             return plan;
+        }
+
+        // Raster replication is limited to the stretch-color-ramp renderer. Every
+        // other raster renderer, an unreadable colour ramp or a missing stretch
+        // type becomes an explicit unsupported item instead of a silent guess.
+        private static void ParseRasterRenderer(ReferenceStyleApplyPlan plan,
+            IDictionary<string, object> renderer, string unsupported)
+        {
+            plan.RasterRendererKind = JsonUtil.String(renderer, "raster_renderer_kind", "").Trim();
+            plan.BandIndex = JsonUtil.Int(renderer, "band_index", 0);
+            plan.BandCount = JsonUtil.Int(renderer, "band_count", 0);
+            plan.StretchType = JsonUtil.String(renderer, "stretch_type", "").Trim();
+            plan.HasInvert = renderer.ContainsKey("invert");
+            plan.Invert = JsonUtil.Bool(renderer, "invert", false);
+            plan.HasStandardDeviations = renderer.ContainsKey("standard_deviations");
+            plan.StandardDeviations = Double(renderer, "standard_deviations", 2.0);
+
+            List<object> rawColors = JsonUtil.List(renderer, "color_ramp_colors");
+            for (int index = 0; index < rawColors.Count && plan.ColorRampColors.Count < 8; index++)
+            {
+                string normalized = NormalizeColor(
+                    Convert.ToString(rawColors[index], CultureInfo.InvariantCulture));
+                if (!String.IsNullOrEmpty(normalized))
+                    plan.ColorRampColors.Add(normalized);
+            }
+
+            string reference = "raster/" + plan.RasterRendererKind + "；band_index=" + plan.BandIndex +
+                "；stretch_type=" + plan.StretchType + "；colors=" + plan.ColorRampColors.Count;
+            if (unsupported.Length > 0)
+            {
+                plan.Steps.Add(Step("renderer", plan.TargetLayer, "unsupported", reference, unsupported));
+                return;
+            }
+            if (!String.Equals(plan.RasterRendererKind, "stretch-color-ramp", StringComparison.Ordinal))
+            {
+                plan.Steps.Add(Step("renderer", plan.TargetLayer, "unsupported", reference,
+                    "本版只写入拉伸色带（stretch-color-ramp）栅格 renderer；当前参考为 " +
+                    (plan.RasterRendererKind.Length == 0 ? "unknown" : plan.RasterRendererKind) +
+                    "，当前图层 renderer 保持不变。"));
+                return;
+            }
+            if (plan.StretchType.Length == 0)
+            {
+                plan.Steps.Add(Step("renderer", plan.TargetLayer, "unsupported", reference,
+                    "参考缺少 stretch_type，不猜测拉伸方式，当前图层 renderer 保持不变。"));
+                return;
+            }
+            if (plan.ColorRampColors.Count < 2)
+            {
+                plan.Steps.Add(Step("renderer", plan.TargetLayer, "unsupported", reference,
+                    "参考色带可解析颜色不足 2 个，不猜测色带，当前图层 renderer 保持不变。"));
+                return;
+            }
+            plan.Steps.Add(Step("renderer", plan.TargetLayer, "pending", reference,
+                "按参考波段、拉伸类型与色带颜色重建栅格 renderer。"));
         }
 
         internal static string NormalizeColor(string value)

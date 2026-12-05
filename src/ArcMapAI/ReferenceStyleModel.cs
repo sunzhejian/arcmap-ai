@@ -147,12 +147,32 @@ namespace ArcMapAI
         public List<ReferenceSymbolStyle> Symbols { get; set; }
         public string UnsupportedReason { get; set; }
 
+        // Raster renderer fields. Only the stretch-color-ramp renderer is read
+        // and written; every other raster renderer keeps an explicit reason so
+        // it can never be reported as replicated.
+        public string RasterRendererKind { get; set; }
+        public int BandIndex { get; set; }
+        public int BandCount { get; set; }
+        public string StretchType { get; set; }
+        public bool HasInvert { get; set; }
+        public bool Invert { get; set; }
+        public bool HasStandardDeviations { get; set; }
+        public double StandardDeviations { get; set; }
+        public string ColorRampKind { get; set; }
+        public string ColorRampError { get; set; }
+        public List<string> ColorRampColors { get; set; }
+
         public ReferenceRendererStyle()
         {
             RendererType = "";
             Field = "";
             Symbols = new List<ReferenceSymbolStyle>();
             UnsupportedReason = "";
+            RasterRendererKind = "";
+            StretchType = "";
+            ColorRampKind = "";
+            ColorRampError = "";
+            ColorRampColors = new List<string>();
         }
 
         public Dictionary<string, object> ToDictionary()
@@ -169,6 +189,24 @@ namespace ArcMapAI
             };
             if (HasMinimumBreak)
                 result["minimum_break"] = ReferenceStyleSnapshot.Round(MinimumBreak);
+            if (String.Equals(RendererType, "raster", StringComparison.Ordinal))
+            {
+                List<object> colors = new List<object>();
+                foreach (string color in ColorRampColors)
+                    colors.Add(color);
+                result["raster_renderer_kind"] = RasterRendererKind ?? "";
+                result["band_index"] = BandIndex;
+                result["band_count"] = BandCount;
+                result["stretch_type"] = StretchType ?? "";
+                result["color_ramp_kind"] = ColorRampKind ?? "";
+                result["color_ramp_colors"] = colors;
+                if (!String.IsNullOrEmpty(ColorRampError))
+                    result["color_ramp_error"] = ColorRampError;
+                if (HasInvert)
+                    result["invert"] = Invert;
+                if (HasStandardDeviations)
+                    result["standard_deviations"] = ReferenceStyleSnapshot.Round(StandardDeviations);
+            }
             if (!String.IsNullOrEmpty(UnsupportedReason))
                 result["unsupported_reason"] = UnsupportedReason;
             return result;

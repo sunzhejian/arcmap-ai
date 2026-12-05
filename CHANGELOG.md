@@ -2,6 +2,35 @@
 
 本项目的所有重要变更记录在此。版本号遵循语义化版本，Git 标签使用 `v` 前缀。
 
+## [0.14.12] - 2026-12-05
+
+### Added
+
+- 栅格 renderer 纳入高保真读取：`inspect_mxd_style` 与 `get_layer_style` 对栅格图层返回 `raster_renderer_kind`、`band_index`、`band_count`、`stretch_type`、`invert`、`standard_deviations`、`color_ramp_kind`、`color_ramp_colors`；读取失败时给出 `color_ramp_error` 诊断，不再一律返回 unsupported。
+- 栅格参考样式写入：`apply_reference_layer_style` 支持 `renderer_type=raster` 的拉伸色带（stretch-color-ramp）renderer，按参考波段、拉伸类型、反转、标准差与色带颜色重建 `RasterStretchColorRampRenderer`；栅格图层的可见性与透明度同样按参考写入。
+- 多段色带读取：`IMultiPartColorRamp` 逐段读取端点颜色（`get_Ramp(index)` 有界探测，最多 8 段），无法读取时依次回退到 `IColorRamp` 采样与 `CreateRamp` 后采样，并把失败原因写入诊断字段。
+- 新增实机核验脚本 `mcp/verify_raster_replication.py`：读取参考栅格样式 → 扰动当前栅格 → 应用参考 → 回读逐字段比对，输出独立证据文件。
+
+### Changed
+
+- 非拉伸色带栅格 renderer（rgb / unique-value / classify-color-ramp / discrete-color / other）与缺少拉伸类型或可解析颜色不足 2 个的参考，一律标 `unsupported` 并保留原因，当前图层 renderer 保持不变；不猜测色带与拉伸方式。
+- 矢量 `layer_style` 套用到栅格图层时逐项标 `unsupported`（含可见性、透明度、renderer、symbol），不再抛异常掩盖逐项计划。
+
+### Verification
+
+- 核心断言 623 项通过（v0.14.11 为 610 项），新增 13 项栅格计划断言：字段原样传递、颜色规范化、unsupported 原因保留、缺少 stretch_type、颜色不足 2 个、非拉伸类型、颜色数量有界（8 个）。
+- 实机（`plugin_version=0.14.12`，当前文档 `Chp4/Ex1/chp4_ex1.mxd`，参考 `chp4_ex1_result.mxd`，图层 `dem1`）：参考栅格为 `stretch-color-ramp`、`band_index=0`、`esriRasterStretch_StandardDeviations`、`invert=false`、`standard_deviations=2`、`multi-part` 6 色（`#730000` / `#F0950C` / `#A87000` / `#FFFF00` / `#267300` / `#27207A`）；先扰动为 `esriRasterStretch_NONE` + 红绿双色 + `invert=true`，应用后回读与参考逐字段一致，`differences=[]`；应用统计 `applied=3 / failed=0 / unsupported=0 / renderer_applied=true`；9 条命令全部 done。
+- 诚实性护栏实机验证：把参考矢量图层样式套到栅格图层 `dem1` 时 5 项全部 `unsupported`，栅格 renderer 未被改动。
+- 基准与参考 MXD SHA256 前后一致，`current_document_saved=false`，未导出、未切换文档。
+- 证据：`dist/v01412-raster-replication-result.json`、`dist/v01412-raster-replication-commands.json`。
+
+### Known limitations
+
+- 栅格只覆盖拉伸色带 renderer；RGB、唯一值、分级色带、离散色等栅格 renderer 仍为 unsupported。
+- 色带读取对 multi-part 取各分段端点颜色（最多 8 个），不是逐像素色带还原；写入时按这些颜色重建色带，视觉结果可能与原色带的插值细节存在差异，未做像素级视觉核验。
+- `IRasterStretch` 未提供百分比裁剪成员，本版不读取也不写入百分比裁剪参数。
+- 未执行 30 分钟长稳测试。
+
 ## [0.14.11] - 2026-11-19
 
 ### Added
