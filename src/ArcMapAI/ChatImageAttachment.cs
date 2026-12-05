@@ -15,6 +15,7 @@ namespace ArcMapAI
         public string DataUrl { get; private set; }
         public int Width { get; private set; }
         public int Height { get; private set; }
+        public string SourcePath { get; private set; }
 
         private ChatImageAttachment(byte[] jpegBytes, int width, int height)
         {
@@ -67,7 +68,12 @@ namespace ArcMapAI
             if (String.IsNullOrWhiteSpace(path) || !File.Exists(path))
                 return null;
             using (Image image = Image.FromFile(path))
-                return FromImage(image);
+            {
+                ChatImageAttachment attachment = FromImage(image);
+                if (attachment != null)
+                    attachment.SourcePath = Path.GetFullPath(path);
+                return attachment;
+            }
         }
 
         private static ImageCodecInfo FindJpegCodec()

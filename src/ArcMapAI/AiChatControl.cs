@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -15,6 +14,17 @@ namespace ArcMapAI
         private readonly ToolTracePanel _toolTracePanel = new ToolTracePanel();
         private readonly TextBox _input = new TextBox();
         private readonly Button _send = new Button();
+        private readonly Button _interrupt = new Button();
+        private readonly Button _cancel = new Button();
+        private readonly Button _queueButton = new Button();
+        private readonly Label _composerHint = new Label();
+        private readonly Panel _queuePanel = new Panel();
+        private readonly ListBox _queueList = new ListBox();
+        private readonly TextBox _queueEditor = new TextBox();
+        private readonly Button _queueUp = new Button();
+        private readonly Button _queueDown = new Button();
+        private readonly Button _queueSave = new Button();
+        private readonly Button _queueClose = new Button();
         private readonly Label _status = new Label();
         private readonly LlmAgent _agent = new LlmAgent();
         private readonly ConversationStore _sessions = ConversationStore.Load();
@@ -34,7 +44,9 @@ namespace ArcMapAI
         private readonly List<ChatFileAttachment> _attachedFiles = new List<ChatFileAttachment>();
         private const int CommandResizeHandleHeight = 14;
         private const int AttachmentRowHeight = 46;
+        private const int QueueEditorRowHeight = 190;
         private TableLayoutPanel _rootLayout;
+        private RowStyle _queueRowStyle;
         private RowStyle _imageRowStyle;
         private RowStyle _imagePreviewRowStyle;
         private RowStyle _fileRowStyle;
@@ -49,8 +61,46 @@ namespace ArcMapAI
         private bool _replicationMode;
         private bool _disposing;
         private System.Windows.Forms.Timer _commandLayoutTimer;
+        private System.Windows.Forms.Timer _runTimer;
+        private DateTime _runStartedUtc;
+        private string _runProgress = "";
         private CancellationTokenSource _cancellation;
+        private readonly ChatMessageQueue _pendingRequests = new ChatMessageQueue();
+        private PendingChatRequest _queueEditingRequest;
+        private bool _queueRefreshing;
         private readonly IDisposable _externalToolSubscription;
+
+        private sealed class QueueListItem
+        {
+            internal PendingChatRequest Request;
+            internal int Position;
+
+            public override string ToString()
+            {
+                string text = (Request.Text ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+                if (text.Length > 56)
+                    text = text.Substring(0, 56) + "…";
+                string kind = Request.Role.IndexOf("插话", StringComparison.Ordinal) >= 0 ? "[插话] " : "";
+                return "#" + Position + " " + kind + text;
+            }
+        }
+
+        // 流式文本必须按产生顺序同步落到 UI，避免 Progress<T> 的异步投递
+        // 在 RunAsync 返回后才追加内容，造成最终答案重复。
+        private sealed class ImmediateProgress<T> : IProgress<T>
+        {
+            private readonly Action<T> _action;
+
+            internal ImmediateProgress(Action<T> action)
+            {
+                _action = action;
+            }
+
+            public void Report(T value)
+            {
+                _action(value);
+            }
+        }
 
         public AiChatControl()
         {
@@ -79,7 +129,7 @@ namespace ArcMapAI
             _history.Clear();
             if (turns.Count == 0)
             {
-                AppendMessage("ArcMap AI", "输入 /ai 选择 GIS 指令，Ctrl+V 可粘贴截图或文件。Enter 发送，Shift+Enter 换行。会话会在本机自动保存。", Color.FromArgb(35, 46, 62));
+                AppendMessage("ArcMap AI", "输入 /ai 选择 GIS 指令，Ctrl+V 可粘贴截图或文件。Enter 发送/排队，Ctrl+Enter 插话，Shift+Enter 换行。会话会在本机自动保存。", Color.FromArgb(35, 46, 62));
                 if (!String.IsNullOrEmpty(_memory.LastError))
                     _status.Text = _memory.LastError;
                 return;
@@ -233,14 +283,16 @@ namespace ArcMapAI
             _rootLayout = root;
             root.Dock = DockStyle.Fill;
             root.ColumnCount = 1;
-            root.RowCount = 7;
+            root.RowCount = 8;
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 35));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            _queueRowStyle = new RowStyle(SizeType.Absolute, 0);
+            root.RowStyles.Add(_queueRowStyle);
             _imageRowStyle = new RowStyle(SizeType.Absolute, 0);
             root.RowStyles.Add(_imageRowStyle);
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
             Controls.Add(root);
 
@@ -381,6 +433,7 @@ namespace ArcMapAI
             _toolTracePanel.Dock = DockStyle.Bottom;
             historyHost.Controls.Add(_toolTracePanel);
             root.Controls.Add(historyHost, 0, 3);
+            BuildQueueEditor(root);
 
             _imageBar.Dock = DockStyle.Fill;
             _imageBar.BackColor = Color.White;
@@ -434,15 +487,18 @@ namespace ArcMapAI
             _removeFile.Click += delegate { RemoveSelectedFile(); };
             imageLayout.Controls.Add(_removeFile, 2, 1);
             _imageBar.Controls.Add(imageLayout);
-            root.Controls.Add(_imageBar, 0, 4);
+            root.Controls.Add(_imageBar, 0, 5);
 
             TableLayoutPanel composer = new TableLayoutPanel();
             composer.Dock = DockStyle.Fill;
             composer.Padding = new Padding(8, 7, 8, 5);
             composer.ColumnCount = 2;
+            composer.RowCount = 2;
             composer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             composer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
-            root.Controls.Add(composer, 0, 5);
+            composer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            composer.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            root.Controls.Add(composer, 0, 6);
             _input.Dock = DockStyle.Fill;
             _input.Multiline = true;
             _input.ScrollBars = ScrollBars.Vertical;
@@ -453,18 +509,59 @@ namespace ArcMapAI
             composer.Controls.Add(_input, 0, 0);
             _send.Text = "发送";
             _send.Dock = DockStyle.Fill;
-            _send.Margin = new Padding(7, 0, 0, 0);
+            _send.Margin = new Padding(7, 0, 0, 4);
             _send.BackColor = Color.FromArgb(42, 111, 219);
             _send.ForeColor = Color.White;
             _send.FlatStyle = FlatStyle.Flat;
             _send.Click += async delegate { await SendAsync(); };
             composer.Controls.Add(_send, 1, 0);
 
+            TableLayoutPanel actionBar = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 4,
+                Margin = new Padding(0)
+            };
+            actionBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 66));
+            actionBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            actionBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56));
+            actionBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56));
+            _queueButton.Text = "队列";
+            _queueButton.Dock = DockStyle.Fill;
+            _queueButton.FlatStyle = FlatStyle.System;
+            _queueButton.Margin = new Padding(0, 0, 4, 0);
+            _queueButton.Enabled = false;
+            _queueButton.Click += delegate { ToggleQueueEditor(); };
+            actionBar.Controls.Add(_queueButton, 0, 0);
+            _composerHint.Text = "Enter 发送 · Shift+Enter 换行";
+            _composerHint.Dock = DockStyle.Fill;
+            _composerHint.TextAlign = ContentAlignment.MiddleLeft;
+            _composerHint.ForeColor = Color.DimGray;
+            _composerHint.Font = new Font(Font.FontFamily, 7.5F);
+            _composerHint.AutoEllipsis = true;
+            actionBar.Controls.Add(_composerHint, 1, 0);
+            _interrupt.Text = "插话";
+            _interrupt.Dock = DockStyle.Fill;
+            _interrupt.Margin = new Padding(4, 0, 4, 0);
+            _interrupt.FlatStyle = FlatStyle.System;
+            _interrupt.Enabled = false;
+            _interrupt.Click += async delegate { await InterruptAsync(); };
+            actionBar.Controls.Add(_interrupt, 2, 0);
+            _cancel.Text = "取消";
+            _cancel.Dock = DockStyle.Fill;
+            _cancel.Margin = new Padding(0);
+            _cancel.FlatStyle = FlatStyle.System;
+            _cancel.Enabled = false;
+            _cancel.Click += delegate { CancelCurrentRunAndQueue(); };
+            actionBar.Controls.Add(_cancel, 3, 0);
+            composer.SetColumnSpan(actionBar, 2);
+            composer.Controls.Add(actionBar, 0, 1);
+
             _status.Dock = DockStyle.Fill;
             _status.Padding = new Padding(10, 3, 4, 0);
             _status.ForeColor = Color.DimGray;
             _status.Text = AiBridgeExtension.Server == null ? "本地桥未启动" : "本地桥就绪 · 127.0.0.1:" + AiBridgeExtension.Server.Port;
-            root.Controls.Add(_status, 0, 6);
+            root.Controls.Add(_status, 0, 7);
             RefreshModels();
 
             _commandList.Visible = false;
@@ -499,6 +596,100 @@ namespace ArcMapAI
                 if (!_disposing && IsHandleCreated)
                     PositionCommandSuggestions();
             };
+            _runTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+            _runTimer.Tick += delegate
+            {
+                if (!_disposing && _cancellation != null)
+                    UpdateRunStatus();
+            };
+        }
+
+        private void BuildQueueEditor(TableLayoutPanel root)
+        {
+            _queuePanel.Dock = DockStyle.Fill;
+            _queuePanel.BackColor = Color.White;
+            _queuePanel.Padding = new Padding(8, 4, 8, 6);
+            _queuePanel.Visible = false;
+            TableLayoutPanel layout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 3
+            };
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
+
+            TableLayoutPanel toolbar = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 5,
+                Margin = new Padding(0)
+            };
+            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 42));
+            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 42));
+            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
+            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
+            Label title = new Label
+            {
+                Text = "队列消息 · 选中后编辑",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Color.DimGray,
+                AutoEllipsis = true
+            };
+            toolbar.Controls.Add(title, 0, 0);
+            _queueUp.Text = "上移";
+            _queueUp.Dock = DockStyle.Fill;
+            _queueUp.FlatStyle = FlatStyle.System;
+            _queueUp.Margin = new Padding(3, 0, 0, 0);
+            _queueUp.Click += delegate { MoveQueueMessage(-1); };
+            toolbar.Controls.Add(_queueUp, 1, 0);
+            _queueDown.Text = "下移";
+            _queueDown.Dock = DockStyle.Fill;
+            _queueDown.FlatStyle = FlatStyle.System;
+            _queueDown.Margin = new Padding(3, 0, 0, 0);
+            _queueDown.Click += delegate { MoveQueueMessage(1); };
+            toolbar.Controls.Add(_queueDown, 2, 0);
+            _queueSave.Text = "保存";
+            _queueSave.Dock = DockStyle.Fill;
+            _queueSave.FlatStyle = FlatStyle.System;
+            _queueSave.Margin = new Padding(3, 0, 0, 0);
+            _queueSave.Click += delegate
+            {
+                if (SaveQueueEditor())
+                    RefreshQueueList(_queueEditingRequest);
+            };
+            toolbar.Controls.Add(_queueSave, 3, 0);
+            _queueClose.Text = "收起";
+            _queueClose.Dock = DockStyle.Fill;
+            _queueClose.FlatStyle = FlatStyle.System;
+            _queueClose.Margin = new Padding(3, 0, 0, 0);
+            _queueClose.Click += delegate
+            {
+                SaveQueueEditor();
+                HideQueueEditor();
+                _input.Focus();
+            };
+            toolbar.Controls.Add(_queueClose, 4, 0);
+            layout.Controls.Add(toolbar, 0, 0);
+
+            _queueList.Dock = DockStyle.Fill;
+            _queueList.IntegralHeight = false;
+            _queueList.HorizontalScrollbar = true;
+            _queueList.Font = new Font(Font.FontFamily, 8.5F);
+            _queueList.SelectedIndexChanged += QueueSelectionChanged;
+            layout.Controls.Add(_queueList, 0, 1);
+            _queueEditor.Dock = DockStyle.Fill;
+            _queueEditor.Multiline = true;
+            _queueEditor.AcceptsReturn = true;
+            _queueEditor.ScrollBars = ScrollBars.Vertical;
+            _queueEditor.Font = new Font(Font.FontFamily, 8.5F);
+            layout.Controls.Add(_queueEditor, 0, 2);
+            _queuePanel.Controls.Add(layout);
+            root.Controls.Add(_queuePanel, 0, 4);
+            UpdateQueueButtons();
         }
 
         private void ShowAllCommandSuggestions()
@@ -1096,13 +1287,47 @@ namespace ArcMapAI
             if (e.KeyCode == Keys.Enter && !e.Shift && e.KeyValue != 229)
             {
                 e.SuppressKeyPress = true;
-                if (_send.Enabled)
+                if (e.Control)
+                    await InterruptAsync();
+                else
                     await SendAsync();
             }
         }
 
         private async Task SendAsync()
         {
+            PendingChatRequest request;
+            if (!TryCreateRequest(out request))
+                return;
+            if (_cancellation != null)
+            {
+                request.Role = "你 · 排队";
+                _pendingRequests.AddLast(request);
+                UpdateQueueUi();
+                return;
+            }
+            await RunRequestAsync(request);
+        }
+
+        private async Task InterruptAsync()
+        {
+            PendingChatRequest request;
+            if (!TryCreateRequest(out request))
+                return;
+            if (_cancellation != null)
+            {
+                request.Role = "你 · 插话";
+                _pendingRequests.AddFirst(request);
+                UpdateQueueUi();
+                CancelCurrentRun("正在插话，当前响应停止后立即发送");
+                return;
+            }
+            await RunRequestAsync(request);
+        }
+
+        private bool TryCreateRequest(out PendingChatRequest request)
+        {
+            request = null;
             ChatImageAttachment image = _attachedImage;
             List<ChatFileAttachment> files = new List<ChatFileAttachment>(_attachedFiles);
             bool replication = _replicationMode;
@@ -1110,10 +1335,10 @@ namespace ArcMapAI
             if (replication && !ReplicationWorkflow.HasReference(image, files))
             {
                 _status.Text = "全方位复刻需要至少一张参考图或一个参考文件";
-                return;
+                return false;
             }
             if (String.IsNullOrEmpty(text) && image == null && files.Count == 0)
-                return;
+                return false;
             if (String.IsNullOrEmpty(text))
                 text = image == null ? "请查看附加文件，并按我的要求处理。"
                     : "请查看这张图片并说明图中的内容。";
@@ -1121,41 +1346,81 @@ namespace ArcMapAI
             if (String.IsNullOrEmpty(LlmSettings.Load().GetApiKey()))
             {
                 OpenSettings(false);
-                if (String.IsNullOrEmpty(LlmSettings.Load().GetApiKey())) return;
+                if (String.IsNullOrEmpty(LlmSettings.Load().GetApiKey()))
+                    return false;
             }
             _input.Clear();
             ClearAttachedImage();
             ClearAttachedFiles();
             _replicationMode = false;
-            StringBuilder display = new StringBuilder();
-            if (replication)
-                display.AppendLine("【全方位复刻】");
-            if (image != null)
-                display.Append("[图片 ").Append(image.Width).Append("×").Append(image.Height).Append("]\n");
-            foreach (ChatFileAttachment file in files)
-                display.Append("[文件 ").Append(file.Name).Append("]\n");
-            display.Append(text);
-            AppendMessage("你", display.ToString(), Color.FromArgb(24, 87, 164));
-            string prompt = ChatFileAttachment.BuildPrompt(text, files);
-            if (replication)
-                prompt = ReplicationWorkflow.BuildPrompt(prompt, image, files);
+            request = new PendingChatRequest
+            {
+                Image = image,
+                Files = files,
+                Replication = replication
+            };
+            request.UpdateText(text);
+            return true;
+        }
+
+        private async Task RunRequestAsync(PendingChatRequest request)
+        {
+            if (_cancellation != null)
+            {
+                _pendingRequests.AddFirst(request);
+                UpdateQueueUi();
+                return;
+            }
+            AppendMessage(request.Role, request.Display, Color.FromArgb(24, 87, 164));
+            CancellationTokenSource cancellation = new CancellationTokenSource();
+            _cancellation = cancellation;
+            CancellationToken cancellationToken = cancellation.Token;
             SetBusy(true);
-            _cancellation = new CancellationTokenSource();
-            Progress<string> progress = new Progress<string>(message => _status.Text = message);
+            _runProgress = "正在连接模型";
+            _runStartedUtc = DateTime.UtcNow;
+            UpdateRunStatus();
+            _runTimer.Start();
+            bool liveStarted = false;
+            bool finalStreamed = false;
+            ImmediateProgress<string> progress = new ImmediateProgress<string>(message =>
+            {
+                finalStreamed = false;
+                _runProgress = message;
+                UpdateRunStatus();
+            });
+            ImmediateProgress<string> contentDelta = new ImmediateProgress<string>(delta =>
+            {
+                if (_disposing || cancellationToken.IsCancellationRequested || String.IsNullOrEmpty(delta))
+                    return;
+                if (!liveStarted)
+                {
+                    AppendMessage("ArcMap AI", "", Color.FromArgb(35, 46, 62));
+                    liveStarted = true;
+                }
+                AppendStreamingText(delta);
+                finalStreamed = true;
+                if (_runProgress != "正在输出回复")
+                {
+                    _runProgress = "正在输出回复";
+                    UpdateRunStatus();
+                }
+            });
+            PendingChatRequest next = null;
             try
             {
                 int commandIndex = 0;
-                string answer = await _agent.RunAsync(prompt, image, progress, _cancellation.Token,
+                string answer = await _agent.RunAsync(request.Prompt, request.Image, progress, cancellationToken,
                     delegate(ToolExecutionTraceEntry entry)
                     {
                         commandIndex++;
                         _toolTracePanel.Add(commandIndex, entry);
-                    });
-                AppendMessage("ArcMap AI", answer, Color.FromArgb(35, 46, 62));
+                    }, contentDelta);
+                if (!finalStreamed)
+                    AppendMessage("ArcMap AI", answer, Color.FromArgb(35, 46, 62));
                 bool saved = await Task.Run(() =>
-                    _memory.AppendExchange(display.ToString(), answer));
+                    _memory.AppendExchange(request.Display, answer));
                 if (saved)
-                    _status.Text = (replication ? "复刻流程已执行 · " : "完成 · ") + "会话已保存";
+                    _status.Text = (request.Replication ? "复刻流程已执行 · " : "完成 · ") + "会话已保存";
                 else
                 {
                     AppLog.Error("memory", _memory.LastError);
@@ -1165,36 +1430,233 @@ namespace ArcMapAI
             catch (OperationCanceledException)
             {
                 if (!_disposing)
-                    _status.Text = "已取消";
+                    _status.Text = _pendingRequests.Count > 0 ? "当前响应已停止，继续队列" : "已取消";
             }
             catch (Exception ex)
             {
                 if (!_disposing)
                 {
-                    AppendMessage("错误", ex.GetBaseException().Message, Color.FromArgb(180, 45, 45));
+                    string message = ex is TimeoutException ? ex.Message : ex.GetBaseException().Message;
+                    AppendMessage("错误", message, Color.FromArgb(180, 45, 45));
                     _status.Text = "失败";
                 }
             }
             finally
             {
-                if (_cancellation != null)
-                    _cancellation.Dispose();
-                _cancellation = null;
+                _runTimer.Stop();
+                if (Object.ReferenceEquals(_cancellation, cancellation))
+                    _cancellation = null;
+                try { cancellation.Dispose(); } catch { }
                 if (!_disposing)
                 {
+                    if (_queuePanel.Visible)
+                        SaveQueueEditor();
                     SetBusy(false);
+                    next = _pendingRequests.RemoveFirst();
+                    UpdateQueueUi();
                     _input.Focus();
                 }
             }
+            if (next != null)
+                await RunRequestAsync(next);
+        }
+
+        private void CancelCurrentRunAndQueue()
+        {
+            int cleared = _pendingRequests.Count;
+            _pendingRequests.Clear();
+            UpdateQueueUi();
+            if (_cancellation == null)
+            {
+                _status.Text = cleared > 0 ? "已清空 " + cleared + " 条排队消息" : "当前没有运行中的请求";
+                return;
+            }
+            CancelCurrentRun(cleared > 0
+                ? "正在取消，已清空 " + cleared + " 条排队消息"
+                : "正在取消，当前工具完成后停止");
+        }
+
+        private void CancelCurrentRun(string progress)
+        {
+            CancellationTokenSource cancellation = _cancellation;
+            if (cancellation == null)
+                return;
+            _cancel.Enabled = false;
+            _runProgress = progress;
+            UpdateRunStatus();
+            if (cancellation.IsCancellationRequested)
+                return;
+            try { cancellation.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+
+        private void ToggleQueueEditor()
+        {
+            if (_queuePanel.Visible)
+            {
+                SaveQueueEditor();
+                HideQueueEditor();
+                _input.Focus();
+                return;
+            }
+            _queueRowStyle.Height = QueueEditorRowHeight;
+            _queuePanel.Visible = true;
+            RefreshQueueList(_queueEditingRequest);
+            _rootLayout.PerformLayout();
+            if (_queueList.Items.Count > 0)
+                _queueEditor.Focus();
+        }
+
+        private void HideQueueEditor()
+        {
+            _queueRowStyle.Height = 0;
+            _queuePanel.Visible = false;
+            _queueEditingRequest = null;
+            _queueEditor.Clear();
+            _queueList.Items.Clear();
+            _rootLayout.PerformLayout();
+            UpdateQueueButtons();
+        }
+
+        private void RefreshQueueList(PendingChatRequest preferred)
+        {
+            if (!_queuePanel.Visible)
+                return;
+            _queueRefreshing = true;
+            _queueList.BeginUpdate();
+            try
+            {
+                _queueList.Items.Clear();
+                int position = 0;
+                int selectedIndex = -1;
+                foreach (PendingChatRequest request in _pendingRequests.Items)
+                {
+                    position++;
+                    if (Object.ReferenceEquals(request, preferred))
+                        selectedIndex = position - 1;
+                    _queueList.Items.Add(new QueueListItem { Request = request, Position = position });
+                }
+                if (_queueList.Items.Count > 0)
+                {
+                    _queueList.SelectedIndex = selectedIndex >= 0 ? selectedIndex : 0;
+                    QueueListItem selected = _queueList.SelectedItem as QueueListItem;
+                    if (selected != null && !Object.ReferenceEquals(_queueEditingRequest, selected.Request))
+                    {
+                        _queueEditingRequest = selected.Request;
+                        _queueEditor.Text = selected.Request.Text;
+                    }
+                }
+                else
+                {
+                    _queueEditingRequest = null;
+                    _queueEditor.Clear();
+                }
+            }
+            finally
+            {
+                _queueList.EndUpdate();
+                _queueRefreshing = false;
+            }
+            UpdateQueueButtons();
+        }
+
+        private void QueueSelectionChanged(object sender, EventArgs e)
+        {
+            if (_queueRefreshing)
+                return;
+            SaveQueueEditor();
+            QueueListItem selected = _queueList.SelectedItem as QueueListItem;
+            _queueRefreshing = true;
+            try
+            {
+                _queueEditingRequest = selected == null ? null : selected.Request;
+                _queueEditor.Text = selected == null ? "" : selected.Request.Text;
+            }
+            finally
+            {
+                _queueRefreshing = false;
+            }
+            UpdateQueueButtons();
+        }
+
+        private void UpdateQueueButtons()
+        {
+            int index = _queueList.SelectedIndex;
+            _queueUp.Enabled = _queuePanel.Visible && index > 0;
+            _queueDown.Enabled = _queuePanel.Visible && index >= 0 && index < _queueList.Items.Count - 1;
+            _queueSave.Enabled = _queuePanel.Visible && index >= 0;
+        }
+
+        private bool SaveQueueEditor()
+        {
+            PendingChatRequest request = _queueEditingRequest;
+            if (request == null)
+                return true;
+            if (!_pendingRequests.Contains(request))
+            {
+                _status.Text = "该消息已开始执行，不能再修改";
+                return false;
+            }
+            string text = _queueEditor.Text.Trim();
+            if (text.Length == 0)
+            {
+                _status.Text = "队列消息内容不能为空";
+                return false;
+            }
+            if (String.Equals(request.Text, text, StringComparison.Ordinal))
+                return true;
+            request.UpdateText(text);
+            _status.Text = "已保存队列消息修改";
+            return true;
+        }
+
+        private void MoveQueueMessage(int direction)
+        {
+            if (!SaveQueueEditor())
+                return;
+            QueueListItem selected = _queueList.SelectedItem as QueueListItem;
+            PendingChatRequest request = selected == null ? _queueEditingRequest : selected.Request;
+            if (_pendingRequests.Move(request, direction))
+            {
+                RefreshQueueList(request);
+                _status.Text = "已调整队列顺序";
+            }
+        }
+
+        private void UpdateQueueUi()
+        {
+            int count = _pendingRequests.Count;
+            _queueButton.Text = count > 0 ? "队列 " + count : "队列";
+            if (count == 0 && _queuePanel.Visible)
+                HideQueueEditor();
+            else if (_queuePanel.Visible)
+                RefreshQueueList(_queueEditingRequest);
+            _queueButton.Enabled = count > 0 || _queuePanel.Visible;
+            if (_cancellation != null)
+                UpdateRunStatus();
+        }
+
+        private void UpdateRunStatus()
+        {
+            if (_disposing)
+                return;
+            string progress = _runProgress;
+            if (_pendingRequests.Count > 0)
+                progress += " · 队列 " + _pendingRequests.Count;
+            _status.Text = RunStatus.Format(progress, DateTime.UtcNow - _runStartedUtc);
         }
 
         private void SetBusy(bool busy)
         {
-            _send.Enabled = !busy;
-            _input.ReadOnly = busy;
-            _removeImage.Enabled = !busy;
-            _removeFile.Enabled = !busy;
+            _send.Text = busy ? "排队" : "发送";
+            _send.Enabled = true;
+            _interrupt.Enabled = busy;
+            _cancel.Enabled = busy;
+            _input.ReadOnly = false;
+            _removeImage.Enabled = true;
+            _removeFile.Enabled = true;
             _replicateButton.Enabled = !busy;
+            _composerHint.Text = busy ? "Enter 排队 · Ctrl+Enter 插话" : "Enter 发送 · Shift+Enter 换行";
             if (busy) _status.Text = "正在处理…";
         }
 
@@ -1208,8 +1670,14 @@ namespace ArcMapAI
                     _commandLayoutTimer.Stop();
                     _commandLayoutTimer.Dispose();
                 }
+                if (_runTimer != null)
+                {
+                    _runTimer.Stop();
+                    _runTimer.Dispose();
+                }
                 CancellationTokenSource cancellation = _cancellation;
                 _cancellation = null;
+                _pendingRequests.Clear();
                 if (cancellation != null)
                 {
                     try { cancellation.Cancel(); } catch { }
@@ -1251,6 +1719,17 @@ namespace ArcMapAI
             _history.SelectionFont = _history.Font;
             _history.SelectionColor = Color.FromArgb(45, 50, 58);
             _history.AppendText(Environment.NewLine + text);
+            _history.SelectionStart = _history.TextLength;
+            _history.ScrollToCaret();
+        }
+
+        private void AppendStreamingText(string text)
+        {
+            _history.SelectionStart = _history.TextLength;
+            _history.SelectionLength = 0;
+            _history.SelectionFont = _history.Font;
+            _history.SelectionColor = Color.FromArgb(45, 50, 58);
+            _history.AppendText(text);
             _history.SelectionStart = _history.TextLength;
             _history.ScrollToCaret();
         }

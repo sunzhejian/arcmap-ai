@@ -124,6 +124,64 @@ def inspect_mxd_style(path: str) -> dict[str, Any]:
 
 
 @mcp.tool()
+def inspect_map_image(path: str, crop: dict[str, float] | None = None) -> dict[str, Any]:
+    """只读分析参考照片/截图的主色、内容颜色、内容边界和尺寸。
+
+    crop 可传 {x,y,width,height} 归一化值（0-1），用于排除 ArcMap 界面，
+    只分析地图区域；结果为复刻配色和布局判断提供结构化证据。
+    """
+    if not path.strip():
+        raise ValueError("path 不能为空")
+    return _execute("inspect_map_image", {"path": path, "crop": crop})
+
+
+@mcp.tool()
+def compare_map_images(
+    reference_path: str,
+    candidate_path: str,
+    reference_crop: dict[str, float] | None = None,
+    candidate_crop: dict[str, float] | None = None,
+) -> dict[str, Any]:
+    """只读比较参考照片与复刻导出图的相似度和 8×8 区域色差。
+
+    返回 MAE/RMSE/相似度、变化网格、主色和内容边界；两种 crop 分别用于
+    对齐参考与候选图。数值相似不代表地图语义或文字完全一致。
+    """
+    if not reference_path.strip() or not candidate_path.strip():
+        raise ValueError("reference_path 和 candidate_path 不能为空")
+    return _execute("compare_map_images", {
+        "reference_path": reference_path,
+        "candidate_path": candidate_path,
+        "reference_crop": reference_crop,
+        "candidate_crop": candidate_crop,
+    })
+
+
+@mcp.tool()
+def compare_mxd_style(
+    reference_path: str,
+    candidate_path: str = "",
+    deduplicate_overlaps: bool = False,
+    compare_data_sources: bool = False,
+) -> dict[str, Any]:
+    """只读比较两个 MXD，或比较参考 MXD 与当前内存文档，输出逐项值差异。
+
+    每项包含 category/target/field/reference_value/candidate_value 和
+    different/missing/extra/warning/unsupported 状态；用于复刻前差异清单及
+    应用后的精准核验。candidate_path 省略时读取当前文档，不修改任何文件。
+    与 apply_reference_layout 默认去重规则核验时传 deduplicate_overlaps=True。
+    """
+    if not reference_path.strip():
+        raise ValueError("reference_path 不能为空")
+    return _execute("compare_mxd_style", {
+        "reference_path": reference_path,
+        "candidate_path": candidate_path,
+        "deduplicate_overlaps": deduplicate_overlaps,
+        "compare_data_sources": compare_data_sources,
+    })
+
+
+@mcp.tool()
 def get_layer_style(layer: str) -> dict[str, Any]:
     """只读读取当前文档指定图层的真实显示样式（renderer、符号颜色与尺寸、标注、透明度、可见性）。
 
@@ -434,6 +492,30 @@ def select_features(layer: str, where_clause: str = "", selection_method: str = 
 def clear_selection(layer: str = "") -> dict[str, Any]:
     """清除指定图层选择集；layer 为空时清除整个地图的选择集。"""
     return _execute("clear_selection", {"layer": layer})
+
+
+@mcp.tool()
+def buffer_features(layer: str, distance: float, output_path: str, unit: str = "map-units") -> dict[str, Any]:
+    """执行固定 FULL/ROUND/NONE 矢量缓冲；完整要素类输入，输出新 Shapefile 并自动加载。"""
+    return _execute("buffer_features", {
+        "layer": layer, "distance": distance, "output_path": output_path, "unit": unit,
+    })
+
+
+@mcp.tool()
+def clip_features(layer: str, clip_layer: str, output_path: str) -> dict[str, Any]:
+    """以面图层裁剪完整矢量要素类，输出新 Shapefile 并自动加载；零要素结果合法。"""
+    return _execute("clip_features", {
+        "layer": layer, "clip_layer": clip_layer, "output_path": output_path,
+    })
+
+
+@mcp.tool()
+def spatial_join_features(target_layer: str, join_layer: str, output_path: str) -> dict[str, Any]:
+    """执行一对一 KEEP_ALL/INTERSECT 空间连接，输出 Join_Count/TARGET_FID 并自动加载。"""
+    return _execute("spatial_join_features", {
+        "target_layer": target_layer, "join_layer": join_layer, "output_path": output_path,
+    })
 
 
 @mcp.tool()

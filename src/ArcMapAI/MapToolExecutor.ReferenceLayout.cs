@@ -88,6 +88,12 @@ namespace ArcMapAI
             try { pageView.Refresh(); } catch { }
             plan.EnforcedGeometryCount = EnforceReplicaGeometry(container, plan);
             RefreshDocument(document);
+            try { plan.ZOrderNormalizedCount = NormalizeReferenceZOrder(container, plan); }
+            catch (Exception ex)
+            {
+                plan.ZOrderError = ex.GetBaseException().Message;
+                AppLog.Error("normalize-reference-z-order", ex);
+            }
             // A full document refresh can make native legend/scale frames
             // auto-fit once more. Reassert every reference bound afterwards.
             plan.EnforcedGeometryCount += EnforceReplicaGeometry(container, plan);
@@ -467,6 +473,60 @@ namespace ArcMapAI
                 step.Reason = reason;
         }
 
+        private static int NormalizeReferenceZOrder(IGraphicsContainer container,
+            ReferenceLayoutApplyPlan plan)
+        {
+            List<ReferenceLayoutElementPlan> expected = new List<ReferenceLayoutElementPlan>();
+            foreach (ReferenceLayoutElementPlan item in plan.Elements)
+                if (plan.Steps[item.StepIndex].Status == "applied")
+                    expected.Add(item);
+            if (expected.Count == 0)
+                return 0;
+
+            List<IElement> current = new List<IElement>();
+            List<ReferenceLayoutElementStyle> currentStyles = new List<ReferenceLayoutElementStyle>();
+            container.Reset();
+            IElement element;
+            while ((element = container.Next()) != null)
+            {
+                current.Add(element);
+                currentStyles.Add(MxdStyleReader.ReadCurrentLayoutElement(element));
+            }
+            HashSet<IElement> used = new HashSet<IElement>();
+            List<IElement> ordered = new List<IElement>();
+            foreach (ReferenceLayoutElementPlan wanted in expected)
+            {
+                IElement match = null;
+                for (int index = 0; index < current.Count; index++)
+                {
+                    if (used.Contains(current[index]))
+                        continue;
+                    ReferenceLayoutElementStyle style = currentStyles[index];
+                    if (!String.Equals(style.ElementType, wanted.ElementType, StringComparison.Ordinal) ||
+                        !String.Equals(style.Name ?? "", wanted.Name ?? "", StringComparison.Ordinal))
+                        continue;
+                    if (!String.IsNullOrEmpty(wanted.MapSurroundKind) &&
+                        !String.Equals(style.MapSurroundKind, wanted.MapSurroundKind, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    match = current[index];
+                    break;
+                }
+                if (match == null)
+                    return 0;
+                used.Add(match);
+                ordered.Add(match);
+            }
+
+            // AddElement(..., 0) inserts at the beginning of the Reset/Next
+            // sequence. Reinsert in reverse reference order to reproduce it.
+            for (int index = ordered.Count - 1; index >= 0; index--)
+            {
+                container.DeleteElement(ordered[index]);
+                container.AddElement(ordered[index], 0);
+            }
+            return ordered.Count;
+        }
+
         private static object BuildLayoutApplyResult(ReferenceLayoutApplyPlan plan,
             int removed, List<Dictionary<string, object>> removedElements, bool cacheHit)
         {
@@ -504,6 +564,8 @@ namespace ArcMapAI
                 { "layout_overlaps", plan.OverlapReport.ToDictionary() },
                 { "expected_remaining_collision_count", plan.OverlapReport.RemainingCollisions.Count },
                 { "final_geometry_enforced", plan.EnforcedGeometryCount },
+                { "z_order_normalized", plan.ZOrderNormalizedCount },
+                { "z_order_error", plan.ZOrderError ?? "" },
                 { "applied", applied },
                 { "verified", verified },
                 { "failed", failed },

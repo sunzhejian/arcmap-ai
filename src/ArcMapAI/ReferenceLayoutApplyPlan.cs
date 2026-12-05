@@ -45,6 +45,8 @@ namespace ArcMapAI
         public bool SwitchToLayout { get; set; }
         public bool DeduplicateOverlaps { get; set; }
         public int EnforcedGeometryCount { get; set; }
+        public int ZOrderNormalizedCount { get; set; }
+        public string ZOrderError { get; set; }
         public LayoutOverlapReport OverlapReport { get; set; }
         public List<ReferenceLayoutElementStyle> ReferenceElements { get; set; }
         public List<ReferenceLayoutElementPlan> Elements { get; set; }
@@ -176,7 +178,8 @@ namespace ArcMapAI
                 plan.Steps.Add(Step(item.ElementType == "MapFrame" ? "map-frame" : "layout-element",
                     target, status, referenceValue, reason));
                 plan.Elements.Add(item);
-                plan.ReferenceElements.Add(source);
+                if (status == "pending")
+                    plan.ReferenceElements.Add(source);
             }
             return plan;
         }

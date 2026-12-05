@@ -3,7 +3,13 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
 using ArcMapAI;
 
 namespace CoreTests
@@ -11,6 +17,27 @@ namespace CoreTests
     internal static class Program
     {
         private static int _passed;
+
+        private sealed class CollectProgress<T> : IProgress<T>
+        {
+            internal readonly List<T> Values = new List<T>();
+
+            public void Report(T value)
+            {
+                Values.Add(value);
+            }
+        }
+
+        private sealed class OneByteStream : MemoryStream
+        {
+            internal OneByteStream(byte[] bytes) : base(bytes) { }
+
+            public override Task<int> ReadAsync(byte[] buffer, int offset, int count,
+                CancellationToken cancellationToken)
+            {
+                return base.ReadAsync(buffer, offset, Math.Min(1, count), cancellationToken);
+            }
+        }
 
         [STAThread]
         private static int Main(string[] args)
@@ -24,6 +51,7 @@ namespace CoreTests
                 TestExportGeometry();
                 TestToolCallGuard();
                 TestReferenceStyleModel();
+                TestReferenceStyleDiff();
                 TestReferenceStyleChecklist();
                 TestReferenceStyleApplyPlan();
                 TestReferenceLayoutApplyPlan();
@@ -31,9 +59,16 @@ namespace CoreTests
                 TestReferenceSnapshotCache();
                 TestToolPerformanceStats();
                 TestToolExecutionTrace();
+                TestToolTracePanel();
+                TestFileToolThreadRouting();
+                TestLlmTimeoutClassification();
+                TestLlmStreaming();
                 TestBatchScope();
                 TestToolExecutionMonitor();
                 TestToolCatalogCache();
+                TestAnalysisToolSupport();
+                TestRunStatus();
+                TestChatMessageQueue();
                 TestCommandSuggestionLayout();
                 TestConversationMemory();
                 TestColorParsing();
@@ -42,6 +77,7 @@ namespace CoreTests
                 TestModelProfileDefaults();
                 TestGuidelines();
                 TestJsonRoundTrip();
+                TestMapImageAnalysis();
                 TestImageAttachment();
                 Console.WriteLine("CORE_TESTS_OK " + _passed);
                 return 0;
@@ -123,6 +159,10 @@ namespace CoreTests
                 Assert(prompt.Contains("inspect_mxd_style"), "复刻协议必须优先高保真样式提取");
                 Assert(prompt.Contains("apply_reference_layer_style"),
                     "复刻协议必须包含参考样式应用工具");
+                Assert(prompt.Contains("compare_mxd_style") && prompt.Contains("difference_count=0"),
+                    "复刻协议必须包含结构化值差异对比与销号标准");
+                Assert(prompt.Contains("inspect_map_image") && prompt.Contains("compare_map_images"),
+                    "复刻协议必须包含照片结构化分析和导出图区域差异核验");
                 Assert(prompt.Contains("apply_reference_layout") &&
                     prompt.Contains("get_layout_style"),
                     "复刻协议必须包含参考布局应用与布局回读工具");
@@ -349,6 +389,210 @@ namespace CoreTests
             Assert(Convert.ToDouble(symbolRow["size"]) == 1.25, "符号尺寸丢失");
             Assert(!symbolRow.ContainsKey("outline_width"), "未设置描边时不应输出 outline_width");
             Assert(!symbolRow.ContainsKey("break_value"), "未设置断点时不应输出 break_value");
+            Pass();
+        }
+
+        private static ReferenceStyleSnapshot BuildDiffSnapshot()
+        {
+            ReferenceStyleSnapshot snapshot = new ReferenceStyleSnapshot
+            {
+                PageWidth = 210,
+                PageHeight = 297,
+                PageUnits = "esriCentimeters"
+            };
+            ReferenceDataFrameStyle frame = new ReferenceDataFrameStyle
+            {
+                Index = 0,
+                Name = "图层",
+                SpatialReference = "GCS_WGS_1984"
+            };
+            ReferenceLayerStyle layer = new ReferenceLayerStyle
+            {
+                Name = "道路",
+                Path = "0",
+                Type = "feature",
+                Visible = true,
+                Transparency = 10,
+                GeometryType = "esriGeometryPolyline",
+                DataSource = @"C:\data\roads.shp"
+            };
+            ReferenceRendererStyle renderer = new ReferenceRendererStyle
+            {
+                RendererType = "unique-values",
+                Field = "CLASS",
+                ClassCount = 1,
+                HasMinimumBreak = true,
+                MinimumBreak = 0
+            };
+            renderer.Symbols.Add(new ReferenceSymbolStyle
+            {
+                SymbolType = "line",
+                GeometryType = "esriGeometryPolyline",
+                Color = "#336699",
+                OutlineColor = "#111111",
+                HasOutlineWidth = true,
+                OutlineWidth = 0.5,
+                HasSize = true,
+                Size = 1.25,
+                HasBreakValue = true,
+                BreakValue = 0,
+                Value = "主干路",
+                Label = "主干路"
+            });
+            layer.Renderer = renderer;
+            layer.Labels.Add(new ReferenceLabelStyle
+            {
+                Enabled = true,
+                ClassName = "默认",
+                Expression = "[NAME]",
+                Field = "NAME",
+                FontSize = 8,
+                Color = "#222222"
+            });
+            frame.Layers.Add(layer);
+            frame.LayerCount = 1;
+            snapshot.DataFrames.Add(frame);
+            snapshot.LayoutElements.Add(new ReferenceLayoutElementStyle
+            {
+                Name = "标题",
+                ElementType = "TextElement",
+                GeometryKind = "envelope",
+                HasBounds = true,
+                XMin = 1,
+                YMin = 2,
+                XMax = 10,
+                YMax = 8,
+                Text = "研究区",
+                FontSize = 20,
+                Color = "#000000",
+                NativePayload = "native"
+            });
+            return snapshot;
+        }
+
+        private static ReferenceLayoutElementStyle BuildDiffLegend()
+        {
+            return new ReferenceLayoutElementStyle
+            {
+                Name = "Legend",
+                ElementType = "MapSurroundFrame",
+                GeometryKind = "envelope",
+                HasBounds = true,
+                XMin = 1,
+                YMin = 2,
+                XMax = 5,
+                YMax = 8,
+                MapSurroundKind = "Legend",
+                IsLegend = true,
+                NativeSurroundPayload = "native"
+            };
+        }
+
+        private static void TestReferenceStyleDiff()
+        {
+            ReferenceStyleSnapshot reference = BuildDiffSnapshot();
+            ReferenceStyleSnapshot candidate = BuildDiffSnapshot();
+            candidate.LayoutElements[0].XMin += 0.00005;
+            ReferenceStyleDiffReport identical = ReferenceStyleDiff.Compare(reference, candidate);
+            Assert(identical.Differences.Count == 0 && identical.MatchedValueCount > 20,
+                "相同样式和容差内数值不应产生差异");
+            Dictionary<string, object> identicalJson = identical.ToDictionary();
+            Assert(Convert.ToBoolean(identicalJson["identical"]) &&
+                Convert.ToBoolean(identicalJson["style_values_match"]),
+                "一致报告必须同时通过 identical 和 style_values_match");
+
+            ReferenceLayerStyle changedLayer = candidate.DataFrames[0].Layers[0];
+            changedLayer.Transparency = 20;
+            changedLayer.Renderer.Symbols[0].Color = "#AA0000";
+            changedLayer.Renderer.Symbols[0].Size = 2;
+            changedLayer.Renderer.Symbols[0].BreakValue = 5;
+            changedLayer.Labels[0].Expression = "[CITY]";
+            candidate.LayoutElements[0].Text = "错误标题";
+            candidate.LayoutElements[0].FontSize = 22;
+            candidate.LayoutElements[0].XMin = 2;
+            ReferenceStyleDiffReport changed = ReferenceStyleDiff.Compare(reference, candidate);
+            Assert(changed.Differences.Count == 8, "修改的 8 个值必须全部逐项报告");
+            ReferenceStyleDifference color = changed.Differences.Find(
+                delegate(ReferenceStyleDifference item) { return item.Category == "symbol" && item.Field == "color"; });
+            Assert(color != null && Convert.ToString(color.ReferenceValue) == "#336699" &&
+                Convert.ToString(color.CandidateValue) == "#AA0000",
+                "符号颜色差异必须包含准确的参考值和候选值");
+            ReferenceStyleDifference expression = changed.Differences.Find(
+                delegate(ReferenceStyleDifference item) { return item.Category == "label" && item.Field == "expression"; });
+            Assert(expression != null && Convert.ToString(expression.ReferenceValue) == "[NAME]" &&
+                Convert.ToString(expression.CandidateValue) == "[CITY]", "标注表达式差异值不准确");
+            ReferenceStyleDifference bounds = changed.Differences.Find(
+                delegate(ReferenceStyleDifference item) { return item.Field == "bounds.xmin"; });
+            Assert(bounds != null && bounds.Status == "different", "普通布局边界偏差必须标记 different");
+            Assert(Convert.ToInt32(changed.ToDictionary()["mismatch_count"]) == 8,
+                "差异汇总数量必须与明细一致");
+
+            ReferenceStyleSnapshot missingCandidate = BuildDiffSnapshot();
+            missingCandidate.DataFrames[0].Layers.Clear();
+            Dictionary<string, object> missing = ReferenceStyleDiff.Compare(
+                BuildDiffSnapshot(), missingCandidate).ToDictionary();
+            Assert(Convert.ToInt32(missing["missing_count"]) == 1,
+                "候选缺少图层必须报告一个 missing 项");
+            ReferenceStyleSnapshot extraCandidate = BuildDiffSnapshot();
+            extraCandidate.DataFrames[0].Layers[0].Renderer.Symbols.Add(new ReferenceSymbolStyle
+            {
+                Value = "额外类",
+                Color = "#000000"
+            });
+            Dictionary<string, object> extra = ReferenceStyleDiff.Compare(
+                BuildDiffSnapshot(), extraCandidate).ToDictionary();
+            Assert(Convert.ToInt32(extra["extra_count"]) == 1,
+                "候选多余符号必须报告一个 extra 项");
+
+            ReferenceStyleSnapshot legendReference = BuildDiffSnapshot();
+            ReferenceStyleSnapshot legendCandidate = BuildDiffSnapshot();
+            legendReference.LayoutElements.Clear();
+            legendCandidate.LayoutElements.Clear();
+            legendReference.LayoutElements.Add(BuildDiffLegend());
+            ReferenceLayoutElementStyle movedLegend = BuildDiffLegend();
+            movedLegend.XMin = 3;
+            legendCandidate.LayoutElements.Add(movedLegend);
+            Dictionary<string, object> legend = ReferenceStyleDiff.Compare(
+                legendReference, legendCandidate).ToDictionary();
+            Assert(Convert.ToInt32(legend["warning_count"]) == 1 &&
+                Convert.ToInt32(legend["mismatch_count"]) == 0,
+                "原生图例边界自适应应单列为 warning 而非普通 mismatch");
+            Assert(!Convert.ToBoolean(legend["identical"]) &&
+                Convert.ToBoolean(legend["style_values_match"]),
+                "图例 warning 不得伪装成完全一致，也不得误判其他样式值失败");
+
+            ReferenceStyleSnapshot dedupReference = BuildDiffSnapshot();
+            ReferenceStyleSnapshot dedupCandidate = BuildDiffSnapshot();
+            dedupReference.LayoutElements.Clear();
+            dedupCandidate.LayoutElements.Clear();
+            dedupReference.LayoutElements.Add(BuildDiffLegend());
+            dedupReference.LayoutElements.Add(BuildDiffLegend());
+            dedupCandidate.LayoutElements.Add(BuildDiffLegend());
+            ReferenceStyleDiffReport deduplicated = ReferenceStyleDiff.Compare(
+                dedupReference, dedupCandidate, true);
+            Assert(deduplicated.Differences.Count == 0 && deduplicated.DeduplicatedReferenceCount == 1,
+                "按复刻规则去重后应忽略冗余参考元素并使用过滤后的相对顺序");
+
+            ReferenceStyleSnapshot associatedCandidate = BuildDiffSnapshot();
+            associatedCandidate.LayoutElements[0].MapName = "当前地图";
+            associatedCandidate.LayoutElements[0].MapFrameAssociated = true;
+            Dictionary<string, object> association = ReferenceStyleDiff.Compare(
+                BuildDiffSnapshot(), associatedCandidate).ToDictionary();
+            Assert(Convert.ToInt32(association["warning_count"]) == 2 &&
+                Convert.ToInt32(association["mismatch_count"]) == 0,
+                "只读参考未解析而当前已补全的地图关联应列为 warning");
+            Assert(Convert.ToBoolean(association["style_values_match"]),
+                "关联信息补全不得被误判为样式回退");
+
+            ReferenceStyleSnapshot dataCandidate = BuildDiffSnapshot();
+            dataCandidate.DataFrames[0].Layers[0].DataSource = @"D:\other\roads.shp";
+            Assert(ReferenceStyleDiff.Compare(BuildDiffSnapshot(), dataCandidate).Differences.Count == 0,
+                "默认不应把数据源路径差异混入显示样式差异");
+            ReferenceStyleDiffReport dataDiff = ReferenceStyleDiff.Compare(
+                BuildDiffSnapshot(), dataCandidate, false, true);
+            Assert(dataDiff.Differences.Count == 1 && dataDiff.Differences[0].Status == "warning" &&
+                dataDiff.Differences[0].Field == "data_source",
+                "显式开启数据源比较时应返回 data_source warning");
             Pass();
         }
 
@@ -705,12 +949,38 @@ namespace CoreTests
             Assert(plan.Steps[1].Status == "deduplicated" &&
                 plan.Steps[2].Status == "pending",
                 "默认复刻应跳过底层重复图例并保留最上层实例");
+            Assert(plan.ReferenceElements.Count == 3 &&
+                Object.ReferenceEquals(plan.ReferenceElements[0], snapshot.LayoutElements[1]) &&
+                Object.ReferenceEquals(plan.ReferenceElements[1], snapshot.LayoutElements[2]) &&
+                Object.ReferenceEquals(plan.ReferenceElements[2], snapshot.LayoutElements[3]),
+                "删除候选只能包含实际待恢复元素，不能包含去重或不支持项");
             ReferenceLayoutApplyPlan strictPlan = ReferenceLayoutApplyPlan.FromSnapshot(
                 snapshot, snapshot.Path, false);
             Assert(strictPlan.Steps[1].Status == "pending" &&
                 strictPlan.Steps[2].Status == "pending" &&
                 strictPlan.OverlapReport.RedundantIndices.Count == 1,
                 "关闭去重后仍应保留两个图例，但重叠报告必须持续可见");
+            Assert(strictPlan.ReferenceElements.Count == 4,
+                "关闭去重后仅两个不支持元素应被排除在删除候选之外");
+            ReferenceStyleSnapshot unsupportedSnapshot = new ReferenceStyleSnapshot
+            {
+                Path = @"C:\ref\unsupported.mxd",
+                PageWidth = 11,
+                PageHeight = 8.5,
+                PageUnits = "esriInches"
+            };
+            unsupportedSnapshot.LayoutElements.Add(new ReferenceLayoutElementStyle
+            {
+                Name = "不可恢复元素",
+                ElementType = "TextElement",
+                HasBounds = false
+            });
+            ReferenceLayoutApplyPlan unsupportedPlan = ReferenceLayoutApplyPlan.FromSnapshot(
+                unsupportedSnapshot, unsupportedSnapshot.Path);
+            Assert(unsupportedPlan.Elements.Count == 1 &&
+                unsupportedPlan.Steps[1].Status == "unsupported" &&
+                unsupportedPlan.ReferenceElements.Count == 0,
+                "全部不支持的布局计划不得产生任何删除候选");
             Assert(plan.Steps[0].Category == "page" && plan.Steps[0].Status == "pending",
                 "第一个步骤必须是页面核对");
             Assert(plan.Steps[3].Category == "map-frame" && plan.Steps[3].Status == "pending",
@@ -1074,6 +1344,183 @@ namespace CoreTests
             Pass();
         }
 
+        private static void TestToolTracePanel()
+        {
+            ToolExecutionTraceEntry entry = new ToolExecutionTraceEntry
+            {
+                Tool = "get_map_info",
+                ArgumentsJson = "{}",
+                Status = "done",
+                Summary = "执行完成",
+                Source = "Agent"
+            };
+            using (Form host = new Form())
+            using (ToolTracePanel panel = new ToolTracePanel())
+            {
+                host.Width = 900;
+                host.Height = 320;
+                host.Controls.Add(panel);
+                host.Show();
+                panel.SetExpanded(true);
+                Application.DoEvents();
+                FieldInfo detailsField = typeof(ToolTracePanel).GetField("_details",
+                    BindingFlags.NonPublic | BindingFlags.Instance);
+                FieldInfo linesField = typeof(ToolTracePanel).GetField("_lines",
+                    BindingFlags.NonPublic | BindingFlags.Instance);
+                MethodInfo firstVisibleMethod = typeof(ToolTracePanel).GetMethod(
+                    "GetFirstVisibleLine", BindingFlags.NonPublic | BindingFlags.Instance);
+                TextBox details = (TextBox)detailsField.GetValue(panel);
+                List<string> lines = (List<string>)linesField.GetValue(panel);
+                panel.CreateControl();
+                details.CreateControl();
+                Assert(details.Handle != IntPtr.Zero, "轨迹测试需要真实文本框句柄");
+                for (int i = 1; i <= 500; i++)
+                    panel.Add(i, entry);
+                Assert(panel.EntryCount == 500 && lines.Count == 500 &&
+                    panel.DetailText == String.Join(Environment.NewLine, lines.ToArray()),
+                    "轨迹达到 500 行时文本必须与滚动窗口一致");
+
+                details.SelectionStart = 0;
+                details.SelectionLength = 0;
+                details.ScrollToCaret();
+                int firstBefore = (int)firstVisibleMethod.Invoke(panel, null);
+                int secondLine = details.GetFirstCharIndexFromLine(1);
+                if (secondLine < 0) secondLine = 0;
+                details.SelectionStart = Math.Min(details.TextLength - 1, secondLine + 2);
+                details.SelectionLength = Math.Min(5,
+                    details.TextLength - details.SelectionStart);
+                int selectionStart = details.SelectionStart;
+                int selectionLength = details.SelectionLength;
+                int removedCharacters = lines[0].Length + Environment.NewLine.Length;
+                panel.Add(501, entry);
+                int firstAfter = (int)firstVisibleMethod.Invoke(panel, null);
+                Assert(panel.EntryCount == 501 && lines.Count == 500 &&
+                    lines[0].Contains("#2") && lines[499].Contains("#501"),
+                    "轨迹淘汰旧行后必须保留 500 行且编号连续");
+                Assert(firstAfter == firstBefore,
+                    "用户阅读历史时新增轨迹不得改变首个可见行");
+                Assert(details.SelectionStart == Math.Max(0, selectionStart - removedCharacters) &&
+                    details.SelectionLength == selectionLength,
+                    "淘汰旧行后必须调整并保留用户选区");
+
+                details.SelectionStart = details.TextLength;
+                details.SelectionLength = 0;
+                details.ScrollToCaret();
+                panel.Add(502, entry);
+                int lastLine = details.GetLineFromCharIndex(details.TextLength - 1);
+                int firstAtBottom = (int)firstVisibleMethod.Invoke(panel, null);
+                int visibleLines = Math.Max(1, details.ClientSize.Height /
+                    Math.Max(1, details.Font.Height));
+                Assert(firstAtBottom + visibleLines >= lastLine + 1,
+                    "用户位于底部时新增轨迹必须继续跟踪最新记录 (first=" +
+                    firstAtBottom + ", visible=" + visibleLines + ", last=" + lastLine +
+                    ", height=" + details.ClientSize.Height + ", font=" + details.Font.Height + ")");
+                Assert(lines.Count == 500 && lines[0].Contains("#3") &&
+                    lines[499].Contains("#502") &&
+                    panel.DetailText == String.Join(Environment.NewLine, lines.ToArray()),
+                    "连续淘汰后轨迹文本和编号仍必须一致");
+            }
+            Pass();
+        }
+
+        private static void TestFileToolThreadRouting()
+        {
+            Assembly plugin = Assembly.Load("ArcMapAI");
+            Type fileTools = plugin.GetType("ArcMapAI.FileTools", true);
+            MethodInfo canRun = fileTools.GetMethod("CanRunOnBackgroundThread",
+                BindingFlags.Public | BindingFlags.Static);
+            string[] backgroundTools = { "list_directory", "read_text_file", "copy_file", "inspect_map_image", "compare_map_images" };
+            foreach (string tool in backgroundTools)
+                Assert((bool)canRun.Invoke(null, new object[] { tool }),
+                    "纯文件工具应允许后台执行: " + tool);
+            string[] uiTools = { "delete_file", "inspect_mxd", "open_mxd", "get_map_info",
+                "buffer_features", "clip_features", "spatial_join_features" };
+            foreach (string tool in uiTools)
+                Assert(!(bool)canRun.Invoke(null, new object[] { tool }),
+                    "文档或交互工具必须留在 UI 线程: " + tool);
+            Assert(!(bool)canRun.Invoke(null, new object[] { null }),
+                "空工具名不得进入后台文件分支");
+            Pass();
+        }
+
+        private static void TestLlmTimeoutClassification()
+        {
+            // 本地只接受连接、永不响应的 TCP 服务，真实触发 HttpClient 超时路径。
+            TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            try
+            {
+                int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                Assembly plugin = Assembly.Load("ArcMapAI");
+                Type agentType = plugin.GetType("ArcMapAI.LlmAgent", true);
+                object agent = Activator.CreateInstance(agentType);
+                try
+                {
+                    FieldInfo httpField = agentType.GetField("_http",
+                        BindingFlags.NonPublic | BindingFlags.Instance);
+                    object http = httpField.GetValue(agent);
+                    PropertyInfo timeoutProperty = http.GetType().GetProperty("Timeout");
+                    timeoutProperty.SetValue(http, TimeSpan.FromSeconds(2), null);
+
+                    Type settingsType = plugin.GetType("ArcMapAI.LlmSettings", true);
+                    object settings = Activator.CreateInstance(settingsType);
+                    settingsType.GetProperty("ApiBase").SetValue(settings,
+                        "http://127.0.0.1:" + port.ToString(), null);
+
+                    MethodInfo send = agentType.GetMethod("SendAsync",
+                        BindingFlags.NonPublic | BindingFlags.Instance);
+                    Dictionary<string, object> payload = new Dictionary<string, object>();
+
+                    Task timeoutTask = (Task)send.Invoke(agent,
+                        new object[] { settings, "test-key", payload, CancellationToken.None });
+                    Exception timeoutError = CaptureTaskError(timeoutTask);
+                    Assert(timeoutError is TimeoutException,
+                        "用户未取消时超时应翻译为 TimeoutException，实际: " + timeoutError.GetType().Name);
+                    Assert(timeoutError.Message.Contains("超时"),
+                        "超时错误应明确提示超时: " + timeoutError.Message);
+                    Assert(timeoutError.InnerException is OperationCanceledException,
+                        "超时错误应保留原始取消异常");
+
+                    using (CancellationTokenSource cancelled = new CancellationTokenSource())
+                    {
+                        cancelled.Cancel();
+                        Task cancelTask = (Task)send.Invoke(agent,
+                            new object[] { settings, "test-key", payload, cancelled.Token });
+                        Exception cancelError = CaptureTaskError(cancelTask);
+                        Assert(cancelError is OperationCanceledException,
+                            "用户取消应保持 OperationCanceledException，实际: " + cancelError.GetType().Name);
+                        Assert(!(cancelError is TimeoutException),
+                            "用户取消不得被翻译为超时");
+                    }
+                }
+                finally
+                {
+                    try { ((IDisposable)agent).Dispose(); } catch { }
+                }
+            }
+            finally
+            {
+                listener.Stop();
+            }
+            Pass();
+        }
+
+        private static Exception CaptureTaskError(Task task)
+        {
+            try
+            {
+                bool completed = task.Wait(TimeSpan.FromSeconds(30));
+                Assert(completed, "请求应在 30 秒内结束");
+            }
+            catch (AggregateException ex)
+            {
+                Assert(ex.InnerExceptions.Count > 0, "失败任务应包含异常");
+                return ex.InnerExceptions[0];
+            }
+            Assert(false, "请求应失败而不是成功");
+            return null;
+        }
+
         private static void TestReferenceSnapshotCache()
         {
             ReferenceSnapshotCache.Reset();
@@ -1196,12 +1643,14 @@ namespace CoreTests
         {
             List<Dictionary<string, object>> first = ToolCatalog.CreateOpenAiTools();
             List<Dictionary<string, object>> second = ToolCatalog.CreateOpenAiTools();
-            Assert(first.Count == 30, "工具 schema 数量应为 30");
+            Assert(first.Count == 36, "工具 schema 数量应为 36");
             bool hasStyleInspector = false;
             bool hasStyleApplier = false;
             bool hasStyleReader = false;
             bool hasLayoutApplier = false;
             bool hasLayoutReader = false;
+            Dictionary<string, Dictionary<string, object>> functions =
+                new Dictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
             foreach (Dictionary<string, object> tool in first)
             {
                 string json = JsonUtil.Serialize(tool);
@@ -1215,14 +1664,252 @@ namespace CoreTests
                     hasLayoutApplier = true;
                 if (json.Contains("get_layout_style"))
                     hasLayoutReader = true;
+                Dictionary<string, object> function = (Dictionary<string, object>)tool["function"];
+                functions.Add(Convert.ToString(function["name"]), function);
             }
             Assert(hasStyleInspector, "工具目录应包含 inspect_mxd_style");
             Assert(hasStyleApplier, "工具目录应包含 apply_reference_layer_style");
             Assert(hasStyleReader, "工具目录应包含 get_layer_style");
             Assert(hasLayoutApplier, "工具目录应包含 apply_reference_layout");
             Assert(hasLayoutReader, "工具目录应包含 get_layout_style");
+            ValidateAnalysisSchema(functions, "buffer_features", new[] { "layer", "distance", "output_path" });
+            ValidateAnalysisSchema(functions, "clip_features", new[] { "layer", "clip_layer", "output_path" });
+            ValidateAnalysisSchema(functions, "spatial_join_features", new[] { "target_layer", "join_layer", "output_path" });
+            ValidateAnalysisSchema(functions, "compare_mxd_style", new[] { "reference_path" });
+            ValidateAnalysisSchema(functions, "inspect_map_image", new[] { "path" });
+            ValidateAnalysisSchema(functions, "compare_map_images", new[] { "reference_path", "candidate_path" });
             Assert(Object.ReferenceEquals(first, second), "工具 schema 应复用缓存实例");
             Pass();
+        }
+
+        private static void ValidateAnalysisSchema(
+            Dictionary<string, Dictionary<string, object>> functions,
+            string name,
+            string[] expectedRequired)
+        {
+            Assert(functions.ContainsKey(name), "工具目录缺少 " + name);
+            Dictionary<string, object> parameters =
+                (Dictionary<string, object>)functions[name]["parameters"];
+            Dictionary<string, object> properties =
+                (Dictionary<string, object>)parameters["properties"];
+            string[] required = (string[])parameters["required"];
+            Assert(required.Length == expectedRequired.Length, name + " 必填参数数量错误");
+            foreach (string parameter in expectedRequired)
+            {
+                Assert(properties.ContainsKey(parameter), name + " 缺少参数 " + parameter);
+                Assert(Array.IndexOf(required, parameter) >= 0, name + " 未将 " + parameter + " 标记为必填");
+            }
+        }
+
+        private static void TestRunStatus()
+        {
+            Assert(RunStatus.FormatElapsed(TimeSpan.Zero) == "0s", "耗时应从 0s 开始");
+            Assert(RunStatus.FormatElapsed(TimeSpan.FromSeconds(12.9)) == "12s", "秒数应向下取整");
+            Assert(RunStatus.FormatElapsed(TimeSpan.FromSeconds(59)) == "59s", "59 秒仍按秒显示");
+            Assert(RunStatus.FormatElapsed(TimeSpan.FromSeconds(60)) == "1m00s", "60 秒应进位为分");
+            Assert(RunStatus.FormatElapsed(TimeSpan.FromSeconds(125)) == "2m05s", "秒位应补零");
+            Assert(RunStatus.FormatElapsed(TimeSpan.FromSeconds(-3)) == "0s", "负耗时应钳制为 0");
+            Assert(RunStatus.Format("正在思考", TimeSpan.FromSeconds(23)) == "正在思考 · 23s",
+                "运行状态应拼接进度与耗时");
+            Assert(RunStatus.Format("", TimeSpan.FromSeconds(5)) == "正在处理 · 5s",
+                "空进度应有默认文案");
+            Assert(RunStatus.Format("  执行工具  ", TimeSpan.FromSeconds(61)) == "执行工具 · 1m01s",
+                "进度文本应去除首尾空白");
+        }
+
+        private static void TestChatMessageQueue()
+        {
+            PendingChatRequest first = new PendingChatRequest();
+            first.UpdateText("第一条");
+            PendingChatRequest second = new PendingChatRequest();
+            second.UpdateText("第二条");
+            PendingChatRequest urgent = new PendingChatRequest();
+            urgent.UpdateText("插话");
+            ChatMessageQueue queue = new ChatMessageQueue();
+            queue.AddLast(first);
+            queue.AddLast(second);
+            queue.AddFirst(urgent);
+            Assert(queue.Count == 3 && Object.ReferenceEquals(queue.First, urgent),
+                "插话消息应进入队首，普通消息应保持队尾顺序");
+            List<PendingChatRequest> items = new List<PendingChatRequest>(queue.Items);
+            Assert(Object.ReferenceEquals(items[1], first) && Object.ReferenceEquals(items[2], second),
+                "普通队列应保持先进先出");
+
+            Assert(queue.Move(urgent, 1), "队首消息应允许下移");
+            items = new List<PendingChatRequest>(queue.Items);
+            Assert(Object.ReferenceEquals(items[0], first) && Object.ReferenceEquals(items[1], urgent),
+                "下移后顺序应立即生效");
+            Assert(queue.Move(second, -1), "后方消息应允许上移");
+            items = new List<PendingChatRequest>(queue.Items);
+            Assert(Object.ReferenceEquals(items[1], second) && Object.ReferenceEquals(items[2], urgent),
+                "上移后顺序应立即生效");
+            Assert(!queue.Move(first, -1), "队首不能继续上移");
+            Assert(!queue.Move(urgent, 1), "队尾不能继续下移");
+            Assert(!queue.Move(new PendingChatRequest(), 1), "不在队列中的消息不得移动");
+            ExpectFailure(delegate { queue.Move(first, 0); }, "移动方向只能为 -1 或 1");
+
+            Assert(Object.ReferenceEquals(queue.RemoveFirst(), first), "取出消息必须严格按当前队首");
+            Assert(queue.Count == 2 && !queue.Contains(first), "取出后应更新数量和包含状态");
+            queue.Clear();
+            Assert(queue.Count == 0 && queue.RemoveFirst() == null, "空队列取出应安全返回 null");
+
+            PendingChatRequest editable = new PendingChatRequest
+            {
+                Role = "你 · 排队",
+                Files = new List<ChatFileAttachment>
+                {
+                    new ChatFileAttachment { FilePath = @"C:\data\notes.txt", Name = "notes.txt", SizeBytes = 12 }
+                }
+            };
+            editable.UpdateText("原始问题");
+            Assert(editable.Display.Contains("[文件 notes.txt]") && editable.Display.Contains("原始问题"),
+                "队列显示文本应同时保留附件和原始问题");
+            Assert(editable.Prompt.Contains(@"C:\data\notes.txt"), "附件路径应进入模型提示词");
+            editable.UpdateText("修改后的问题");
+            Assert(editable.Text == "修改后的问题" && editable.Display.Contains("修改后的问题"),
+                "编辑后应更新原始文本和显示文本");
+            Assert(editable.Prompt.Contains("修改后的问题") && !editable.Prompt.Contains("原始问题"),
+                "编辑后模型提示词必须同步替换旧文本");
+            Assert(editable.Role == "你 · 排队" && editable.Files.Count == 1,
+                "编辑文本不得改变消息角色或附件");
+            Pass();
+        }
+
+        private static void TestLlmStreaming()
+        {
+            ServerSentEventParser parser = new ServerSentEventParser();
+            Assert(parser.Push(": ping\n\n").Count == 0, "SSE 注释心跳不应产生数据事件");
+            List<string> events = parser.Push("data: {\"ok\":true}\r");
+            Assert(events.Count == 0, "SSE 未遇到空行时不应提前组包");
+            events = parser.Push("\n\r\n");
+            Assert(events.Count == 1 && events[0] == "{\"ok\":true}",
+                "SSE CRLF 跨分片时应正确组包");
+            Assert(parser.Push("data: [DONE]\n\n")[0] == "[DONE]", "SSE 应保留 DONE 标记");
+
+            ServerSentEventParser multiline = new ServerSentEventParser();
+            Assert(multiline.Push("data: first\ndata: second\n").Count == 0,
+                "多行 data 在空行前不应完成");
+            events = multiline.Finish();
+            Assert(events.Count == 1 && events[0] == "first\nsecond",
+                "流结束时应刷新多行 data 并按换行连接");
+
+            OpenAiStreamAccumulator text = new OpenAiStreamAccumulator();
+            Assert(text.AddChunk(JsonUtil.Object(
+                "{\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}")) == "你好",
+                "首个文本 delta 应立即返回");
+            Assert(text.AddChunk(JsonUtil.Object(
+                "{\"choices\":[{\"delta\":{\"content\":\"，世界\"}}]}")) == "，世界",
+                "后续文本 delta 应原样返回");
+            Dictionary<string, object> textResponse = text.Complete();
+            Dictionary<string, object> textMessage = JsonUtil.Child(JsonUtil.AsObject(
+                JsonUtil.List(textResponse, "choices")[0]), "message");
+            Assert(JsonUtil.String(textMessage, "content", "") == "你好，世界",
+                "完整响应应聚合所有文本 delta");
+            Assert(JsonUtil.List(textMessage, "tool_calls").Count == 0,
+                "纯文本响应不应伪造工具调用");
+
+            OpenAiStreamAccumulator tools = new OpenAiStreamAccumulator();
+            string firstTool = "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0," +
+                "\"id\":\"call_1\",\"function\":{\"name\":\"get_\"," +
+                "\"arguments\":\"{\\\"layer\\\":\"}}]}}]}";
+            string secondTool = "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0," +
+                "\"function\":{\"name\":\"map_info\",\"arguments\":\"\\\"道路\\\"}\"}}]}}]}";
+            Assert(tools.AddChunk(JsonUtil.Object(firstTool)) == "", "工具调用分片不应冒充可见文本");
+            tools.AddChunk(JsonUtil.Object(secondTool));
+            Dictionary<string, object> toolMessage = JsonUtil.Child(JsonUtil.AsObject(
+                JsonUtil.List(tools.Complete(), "choices")[0]), "message");
+            List<object> calls = JsonUtil.List(toolMessage, "tool_calls");
+            Assert(calls.Count == 1, "同一 index 的工具调用分片应合并为一条");
+            Dictionary<string, object> call = JsonUtil.AsObject(calls[0]);
+            Dictionary<string, object> function = JsonUtil.Child(call, "function");
+            Assert(JsonUtil.String(call, "id", "") == "call_1", "工具调用 ID 应保留");
+            Assert(JsonUtil.String(function, "name", "") == "get_map_info",
+                "工具名称碎片应按顺序重组");
+            Assert(JsonUtil.String(function, "arguments", "") == "{\"layer\":\"道路\"}",
+                "工具参数 JSON 碎片应按顺序重组");
+
+            OpenAiStreamAccumulator error = new OpenAiStreamAccumulator();
+            error.AddChunk(JsonUtil.Object("{\"error\":{\"message\":\"bad\"}}"));
+            Assert(JsonUtil.Child(error.Complete(), "error") != null,
+                "流式 API 错误应保留给现有错误处理");
+
+            string sse = "data: {\"choices\":[{\"delta\":{\"content\":\"实时\"}}]}\n\n" +
+                "data: {\"choices\":[{\"delta\":{\"content\":\"输出\"}}]}\n\n" +
+                "data: [DONE]\n\n";
+            CollectProgress<string> deltas = new CollectProgress<string>();
+            Task<Dictionary<string, object>> readTask;
+            using (OneByteStream stream = new OneByteStream(Encoding.UTF8.GetBytes(sse)))
+            {
+                readTask = LlmStreaming.ReadAsync(stream, deltas, CancellationToken.None);
+                Assert(readTask.Wait(5000), "逐字节 SSE 读取应在 5 秒内完成");
+            }
+            Assert(deltas.Values.Count == 2 && deltas.Values[0] == "实时" && deltas.Values[1] == "输出",
+                "中文 UTF-8 字符跨字节分片时仍应逐段上抛");
+            Dictionary<string, object> readMessage = JsonUtil.Child(JsonUtil.AsObject(
+                JsonUtil.List(readTask.Result, "choices")[0]), "message");
+            Assert(JsonUtil.String(readMessage, "content", "") == "实时输出",
+                "逐字节读取后的完整中文响应应正确");
+            Pass();
+        }
+
+        private static void TestAnalysisToolSupport()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "ArcMapAI-analysis-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                string valid = Path.Combine(directory, "result.SHP");
+                Assert(AnalysisToolSupport.ValidateOutputPath(valid) == Path.GetFullPath(valid),
+                    "绝对 Shapefile 路径应规范化返回");
+                Assert(!File.Exists(valid), "路径校验不得创建输出文件");
+                ExpectFailure(delegate { AnalysisToolSupport.ValidateOutputPath("result.shp"); },
+                    "相对输出路径必须拒绝");
+                ExpectFailure(delegate { AnalysisToolSupport.ValidateOutputPath(@"\result.shp"); },
+                    "缺少盘符的根相对路径必须拒绝");
+                ExpectFailure(delegate { AnalysisToolSupport.ValidateOutputPath(Path.Combine(directory, "result.txt")); },
+                    "非 Shapefile 输出必须拒绝");
+                ExpectFailure(delegate { AnalysisToolSupport.ValidateOutputPath(Path.Combine(directory, "missing", "result.shp")); },
+                    "不存在的父目录必须拒绝");
+
+                string conflict = Path.Combine(directory, "occupied.cpg");
+                File.WriteAllText(conflict, "UTF-8");
+                ExpectFailure(delegate { AnalysisToolSupport.ValidateOutputPath(Path.Combine(directory, "occupied.shp")); },
+                    "任意同基础名 sidecar 都必须阻止覆盖");
+                Assert(File.ReadAllText(conflict) == "UTF-8", "拒绝覆盖后原 sidecar 不得变化");
+
+                AnalysisBufferResolution projected = AnalysisToolSupport.ResolveBuffer(
+                    2, "kilometers", AnalysisSpatialReferenceKind.Projected);
+                Assert(projected.DistanceText == "2000 Meters" && projected.Method == "PLANAR",
+                    "投影坐标系千米应换算为米并使用 PLANAR");
+                AnalysisBufferResolution geographic = AnalysisToolSupport.ResolveBuffer(
+                    1000, "feet", AnalysisSpatialReferenceKind.Geographic);
+                Assert(geographic.DistanceText == "304.8 Meters" && geographic.Method == "GEODESIC",
+                    "地理坐标系英尺应换算为米并使用 GEODESIC");
+                AnalysisBufferResolution unknown = AnalysisToolSupport.ResolveBuffer(
+                    0.005, "map-units", AnalysisSpatialReferenceKind.Unknown);
+                Assert(unknown.DistanceText == "0.005" && unknown.Method == "PLANAR" &&
+                    unknown.Warning.Contains("未知"), "未知坐标系 map-units 应保留数值并警告");
+                AnalysisBufferResolution degrees = AnalysisToolSupport.ResolveBuffer(
+                    0.005, "map-units", AnalysisSpatialReferenceKind.Geographic);
+                Assert(degrees.Warning.Contains("度"), "地理坐标系 map-units 应提示按度解释");
+                ExpectFailure(delegate { AnalysisToolSupport.ResolveBuffer(1, "meters", AnalysisSpatialReferenceKind.Unknown); },
+                    "未知坐标系必须在 GP 前拒绝米制距离");
+                ExpectFailure(delegate { AnalysisToolSupport.ResolveBuffer(1, "miles", AnalysisSpatialReferenceKind.Projected); },
+                    "未知距离单位必须拒绝");
+                ExpectFailure(delegate { AnalysisToolSupport.ResolveBuffer(0, "meters", AnalysisSpatialReferenceKind.Projected); },
+                    "零距离必须拒绝");
+                ExpectFailure(delegate { AnalysisToolSupport.ResolveBuffer(-1, "meters", AnalysisSpatialReferenceKind.Projected); },
+                    "负距离必须拒绝");
+                ExpectFailure(delegate { AnalysisToolSupport.ResolveBuffer(Double.NaN, "meters", AnalysisSpatialReferenceKind.Projected); },
+                    "NaN 距离必须拒绝");
+                ExpectFailure(delegate { AnalysisToolSupport.ResolveBuffer(Double.PositiveInfinity, "meters", AnalysisSpatialReferenceKind.Projected); },
+                    "无限距离必须拒绝");
+                Pass();
+            }
+            finally
+            {
+                try { Directory.Delete(directory, true); } catch { }
+            }
         }
 
         private static void TestCommandSuggestionLayout()
@@ -1351,6 +2038,11 @@ namespace CoreTests
             AssertClose(quantile[4], 10, "分位数最大值");
             for (int i = 1; i < quantile.Length; i++)
                 Assert(quantile[i] > quantile[i - 1], "分位断点必须递增");
+            double[] tiedQuantile = CartographyMath.QuantileBreaks(new[] { 0.0, 0.0, 1.0, 1.0, 1.0, 1.0 }, 2);
+            Assert(tiedQuantile.Length == 3, "并列中位数仍应保留两个有效分级");
+            AssertClose(tiedQuantile[0], 0, "并列分位数最小值");
+            AssertClose(tiedQuantile[1], 0.5, "并列分位数应回退到相邻不同值中点");
+            AssertClose(tiedQuantile[2], 1, "并列分位数最大值");
 
             ExpectFailure(delegate { CartographyMath.EqualIntervalBreaks(new[] { 2.0, 2.0 }, 3); }, "相同值应抛错");
             ExpectFailure(delegate { CartographyMath.QuantileBreaks(new[] { 1.0 }, 3); }, "单值应抛错");
@@ -1432,6 +2124,123 @@ namespace CoreTests
             Assert(JsonUtil.Bool(parsed, "enabled", false), "布尔字段 JSON 往返错误");
             Assert(JsonUtil.Int(parsed, "count", 0) == 3, "整数字段 JSON 往返错误");
             Pass();
+        }
+
+        private static void TestMapImageAnalysis()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "ArcMapAI-image-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                string referencePath = Path.Combine(directory, "reference.png");
+                string candidatePath = Path.Combine(directory, "candidate.png");
+                using (Bitmap reference = new Bitmap(64, 64, PixelFormat.Format24bppRgb))
+                {
+                    using (Graphics graphics = Graphics.FromImage(reference))
+                    {
+                        graphics.Clear(Color.White);
+                        graphics.FillRectangle(Brushes.Red, 0, 0, 32, 32);
+                        graphics.FillRectangle(Brushes.Blue, 32, 32, 32, 32);
+                    }
+                    reference.Save(referencePath, ImageFormat.Png);
+                    using (Bitmap candidate = new Bitmap(reference))
+                    {
+                        candidate.Save(candidatePath, ImageFormat.Png);
+                        Dictionary<string, object> identical = (Dictionary<string, object>)MapImageAnalysis.Compare(
+                            new Dictionary<string, object>
+                            {
+                                { "reference_path", referencePath }, { "candidate_path", candidatePath }
+                            });
+                        Assert(Convert.ToBoolean(identical["identical"]) &&
+                            Convert.ToDouble(identical["similarity_percent"]) == 100.0 &&
+                            Convert.ToInt32(identical["changed_cell_count"]) == 0,
+                            "相同照片必须零差异且相似度为 100%");
+
+                        using (Graphics graphics = Graphics.FromImage(candidate))
+                            graphics.FillRectangle(Brushes.Green, 0, 0, 8, 8);
+                        candidate.Save(candidatePath, ImageFormat.Png);
+                    }
+                }
+                Dictionary<string, object> changed = (Dictionary<string, object>)MapImageAnalysis.Compare(
+                    new Dictionary<string, object>
+                    {
+                        { "reference_path", referencePath }, { "candidate_path", candidatePath }
+                    });
+                Assert(Convert.ToInt32(changed["changed_cell_count"]) == 1 &&
+                    Convert.ToInt32(changed["returned_region_count"]) == 1,
+                    "单个 8×8 网格变化必须被精确定位");
+                List<object> regions = (List<object>)changed["regions"];
+                Dictionary<string, object> region = (Dictionary<string, object>)regions[0];
+                Assert(Convert.ToInt32(region["row"]) == 0 && Convert.ToInt32(region["column"]) == 0,
+                    "变化区域应定位到第 0 行第 0 列");
+                Assert(Convert.ToDouble(changed["changed_cell_percentage"]) == 1.56,
+                    "1/64 网格变化比例应四舍五入为 1.56%");
+
+                Dictionary<string, object> crop = new Dictionary<string, object>
+                {
+                    { "x", 0.5 }, { "y", 0.0 }, { "width", 0.5 }, { "height", 1.0 }
+                };
+                Dictionary<string, object> cropped = (Dictionary<string, object>)MapImageAnalysis.Compare(
+                    new Dictionary<string, object>
+                    {
+                        { "reference_path", referencePath }, { "candidate_path", candidatePath },
+                        { "reference_crop", crop }, { "candidate_crop", crop }
+                    });
+                Assert(Convert.ToBoolean(cropped["pixel_identical_after_normalization"]),
+                    "归一化裁剪应排除地图区域外的已知干扰");
+
+                Dictionary<string, object> inspection = (Dictionary<string, object>)MapImageAnalysis.Inspect(
+                    new Dictionary<string, object> { { "path", referencePath } });
+                Assert(Convert.ToInt32(inspection["width"]) == 64 &&
+                    Convert.ToInt32(inspection["height"]) == 64, "照片尺寸读取错误");
+                string inspectionJson = JsonUtil.Serialize(inspection);
+                Assert(inspectionJson.Contains("#F80808") && inspectionJson.Contains("#0808F8"),
+                    "主色分析应包含量化后的红色和蓝色");
+                Assert(inspectionJson.Contains("has_content") && inspectionJson.Contains("bounds_normalized"),
+                    "照片分析必须返回内容边界");
+                ChatImageAttachment attachment = ChatImageAttachment.FromFile(referencePath);
+                Assert(attachment != null && attachment.SourcePath == Path.GetFullPath(referencePath),
+                    "本地照片附件必须保留源路径供结构化分析");
+
+                string solidReference = Path.Combine(directory, "solid-reference.png");
+                string solidCandidate = Path.Combine(directory, "solid-candidate.png");
+                using (Bitmap bitmap = new Bitmap(64, 64))
+                using (Graphics graphics = Graphics.FromImage(bitmap))
+                {
+                    graphics.Clear(Color.Red);
+                    bitmap.Save(solidReference, ImageFormat.Png);
+                }
+                using (Bitmap bitmap = new Bitmap(32, 32))
+                using (Graphics graphics = Graphics.FromImage(bitmap))
+                {
+                    graphics.Clear(Color.Red);
+                    bitmap.Save(solidCandidate, ImageFormat.Png);
+                }
+                Dictionary<string, object> resized = (Dictionary<string, object>)MapImageAnalysis.Compare(
+                    new Dictionary<string, object>
+                    {
+                        { "reference_path", solidReference }, { "candidate_path", solidCandidate }
+                    });
+                Assert(Convert.ToDouble(resized["similarity_percent"]) > 99.9,
+                    "相同颜色不同尺寸归一化后相似度应高于 99.9%");
+                ExpectFailure(delegate
+                {
+                    MapImageAnalysis.Inspect(new Dictionary<string, object>
+                    {
+                        { "path", referencePath },
+                        { "crop", new Dictionary<string, object>
+                            {
+                                { "x", 0.8 }, { "y", 0.0 }, { "width", 0.5 }, { "height", 1.0 }
+                            }
+                        }
+                    });
+                }, "裁剪区越界必须拒绝");
+                Pass();
+            }
+            finally
+            {
+                try { Directory.Delete(directory, true); } catch { }
+            }
         }
 
         private static void TestImageAttachment()

@@ -88,6 +88,9 @@ namespace ArcMapAI
                 case "read_text_file": return FileTools.ReadTextFile(args);
                 case "inspect_mxd": return FileTools.InspectMxd(args);
                 case "inspect_mxd_style": return MxdStyleReader.InspectMxdStyle(args);
+                case "inspect_map_image": return MapImageAnalysis.Inspect(args);
+                case "compare_map_images": return MapImageAnalysis.Compare(args);
+                case "compare_mxd_style": return MxdStyleReader.CompareMxdStyle(document, args);
                 case "apply_reference_layer_style": return ApplyReferenceLayerStyle(document, args);
                 case "apply_reference_layout": return ApplyReferenceLayout(document, args);
                 case "get_layout_style": return GetLayoutStyle(document);
@@ -111,6 +114,9 @@ namespace ArcMapAI
                 case "compose_map_layout": return ComposeMapLayout(document, args);
                 case "select_features": return SelectFeatures(document, args);
                 case "clear_selection": return ClearSelection(document, JsonUtil.String(args, "layer", ""));
+                case "buffer_features": return BufferFeatures(document, args);
+                case "clip_features": return ClipFeatures(document, args);
+                case "spatial_join_features": return SpatialJoinFeatures(document, args);
                 case "add_feature_layer": return AddLayer(document, args);
                 case "remove_layer": return RemoveLayer(document, Required(args, "layer"));
                 case "export_map": return ExportMap(document, args);

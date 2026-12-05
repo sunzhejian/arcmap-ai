@@ -14,6 +14,8 @@ namespace ArcMapAI
         internal const int CollapsedHeight = 30;
         internal const int ExpandedHeight = 190;
         private const int MaximumRows = 500;
+        private const int EmGetFirstVisibleLine = 0x00CE;
+        private const int EmLineScroll = 0x00B6;
 
         private readonly Button _toggle = new Button();
         private readonly TextBox _details = new TraceTextBox();
@@ -49,6 +51,7 @@ namespace ArcMapAI
 
             _details.Dock = DockStyle.Fill;
             _details.Multiline = true;
+            _details.MaxLength = 0;
             _details.ReadOnly = true;
             _details.WordWrap = false;
             _details.ScrollBars = ScrollBars.Both;
@@ -82,14 +85,45 @@ namespace ArcMapAI
             else if (entry.Status == "failed") _failed++;
             else if (entry.Status == "blocked") _blocked++;
             string line = ToolExecutionTrace.FormatCompactLine(index, entry);
+            int firstVisibleLine = _expanded ? GetFirstVisibleLine() : 0;
+            bool followLatest = !_expanded || IsAtBottom(firstVisibleLine);
+            int selectionStart = _details.SelectionStart;
+            int selectionEnd = selectionStart + _details.SelectionLength;
+            int removedRows = 0;
+            int removedCharacters = 0;
             _lines.Add(line);
             while (_lines.Count > MaximumRows)
+            {
+                removedCharacters += _lines[0].Length + Environment.NewLine.Length;
                 _lines.RemoveAt(0);
-            _details.Text = String.Join(Environment.NewLine, _lines.ToArray());
+                removedRows++;
+            }
+            if (removedRows == 0)
+            {
+                _details.AppendText((_details.TextLength == 0 ? "" : Environment.NewLine) + line);
+            }
+            else
+            {
+                _details.Text = String.Join(Environment.NewLine, _lines.ToArray());
+            }
             if (_expanded)
             {
-                _details.SelectionStart = _details.TextLength;
-                _details.ScrollToCaret();
+                if (followLatest)
+                {
+                    _details.SelectionStart = _details.TextLength;
+                    _details.SelectionLength = 0;
+                    _details.ScrollToCaret();
+                }
+                else
+                {
+                    int restoredStart = Math.Min(_details.TextLength,
+                        Math.Max(0, selectionStart - removedCharacters));
+                    int restoredEnd = Math.Min(_details.TextLength,
+                        Math.Max(restoredStart, selectionEnd - removedCharacters));
+                    _details.SelectionStart = restoredStart;
+                    _details.SelectionLength = restoredEnd - restoredStart;
+                    ScrollToFirstVisibleLine(Math.Max(0, firstVisibleLine - removedRows));
+                }
             }
             UpdateHeader();
         }
@@ -130,6 +164,37 @@ namespace ArcMapAI
             }
             UpdateHeader();
         }
+
+        private bool IsAtBottom(int firstVisibleLine)
+        {
+            if (_details.TextLength == 0)
+                return true;
+            int visibleLines = Math.Max(1, _details.ClientSize.Height /
+                Math.Max(1, _details.Font.Height));
+            int lastLine = Math.Max(0, _details.GetLineFromCharIndex(_details.TextLength - 1));
+            return firstVisibleLine + visibleLines >= lastLine + 1;
+        }
+
+        private int GetFirstVisibleLine()
+        {
+            if (!_details.IsHandleCreated)
+                return 0;
+            return SendMessage(_details.Handle, EmGetFirstVisibleLine,
+                IntPtr.Zero, IntPtr.Zero).ToInt32();
+        }
+
+        private void ScrollToFirstVisibleLine(int line)
+        {
+            if (!_details.IsHandleCreated)
+                return;
+            int current = GetFirstVisibleLine();
+            if (current != line)
+                SendMessage(_details.Handle, EmLineScroll, IntPtr.Zero, new IntPtr(line - current));
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int message,
+            IntPtr wParam, IntPtr lParam);
 
         private void UpdateHeader()
         {

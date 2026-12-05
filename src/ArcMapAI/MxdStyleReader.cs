@@ -40,6 +40,47 @@ namespace ArcMapAI
             return result;
         }
 
+        public static object CompareMxdStyle(IMxDocument document, IDictionary<string, object> args)
+        {
+            string referencePath = ValidateReferencePath(JsonUtil.String(args, "reference_path", ""));
+            string candidatePath = JsonUtil.String(args, "candidate_path", "").Trim();
+            bool referenceCacheHit;
+            bool candidateCacheHit = false;
+            ReferenceStyleSnapshot reference = ReadReferenceSnapshot(referencePath, out referenceCacheHit);
+            ReferenceStyleSnapshot candidate;
+            string scope;
+            if (candidatePath.Length == 0)
+            {
+                if (document == null)
+                    throw new InvalidOperationException("当前没有可比较的 ArcMap 文档。");
+                candidate = InspectCurrentSnapshot(document);
+                scope = "reference-vs-current-memory";
+            }
+            else
+            {
+                candidatePath = ValidateReferencePath(candidatePath);
+                candidate = ReadReferenceSnapshot(candidatePath, out candidateCacheHit);
+                scope = "two-mxd-files";
+            }
+            bool deduplicate = JsonUtil.Bool(args, "deduplicate_overlaps", false);
+            bool compareDataSources = JsonUtil.Bool(args, "compare_data_sources", false);
+            ReferenceStyleDiffReport report = ReferenceStyleDiff.Compare(
+                reference, candidate, deduplicate, compareDataSources);
+            Dictionary<string, object> result = report.ToDictionary();
+            result["comparison_scope"] = scope;
+            result["reference_path"] = referencePath;
+            result["candidate_path"] = candidatePath;
+            result["deduplicate_overlaps"] = deduplicate;
+            result["compare_data_sources"] = compareDataSources;
+            result["reference_cache_hit"] = referenceCacheHit;
+            result["candidate_cache_hit"] = candidateCacheHit;
+            result["read_only"] = true;
+            result["current_document_modified"] = false;
+            result["reference_file_modified"] = false;
+            result["candidate_file_modified"] = false;
+            return result;
+        }
+
         // A layout application reads the same typed snapshot inside ArcMap.
         // This avoids sending large Base64 payloads through the 1 MB local
         // bridge and keeps one definition of reference layout values.
@@ -85,6 +126,32 @@ namespace ArcMapAI
                 if (Marshal.IsComObject(mapDocument))
                     Marshal.ReleaseComObject(mapDocument);
             }
+        }
+
+        // Capture the same typed values for the whole current in-memory document,
+        // so reference/candidate comparisons never depend on differently shaped JSON.
+        public static ReferenceStyleSnapshot InspectCurrentSnapshot(IMxDocument document)
+        {
+            if (document == null)
+                throw new InvalidOperationException("当前没有可读取的 ArcMap 文档。");
+            ReferenceStyleSnapshot snapshot = new ReferenceStyleSnapshot();
+            if (document.PageLayout != null)
+                ReadPageLayout(document.PageLayout, snapshot, false);
+            IMap map = document.FocusMap;
+            if (map != null)
+            {
+                ReferenceDataFrameStyle frame = new ReferenceDataFrameStyle
+                {
+                    Index = 0,
+                    Name = map.Name,
+                    SpatialReference = map.SpatialReference == null ? "未定义" : map.SpatialReference.Name
+                };
+                for (int layerIndex = 0; layerIndex < map.LayerCount; layerIndex++)
+                    AddLayer(map.get_Layer(layerIndex), layerIndex.ToString(CultureInfo.InvariantCulture), frame, snapshot);
+                frame.LayerCount = frame.Layers.Count;
+                snapshot.DataFrames.Add(frame);
+            }
+            return snapshot;
         }
 
         // Read the CURRENT in-memory layout, not the base MXD on disk.

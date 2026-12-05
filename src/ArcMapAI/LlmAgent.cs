@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -64,7 +65,7 @@ namespace ArcMapAI
 
         public async Task<string> RunAsync(string userText, ChatImageAttachment image,
             IProgress<string> progress, CancellationToken cancellationToken,
-            Action<ToolExecutionTraceEntry> toolTrace)
+            Action<ToolExecutionTraceEntry> toolTrace, IProgress<string> contentDelta = null)
         {
             LlmSettings settings = LlmSettings.Load();
             string apiKey = settings.GetApiKey();
@@ -100,7 +101,9 @@ namespace ArcMapAI
                 if (profile.SendTemperature)
                     payload["temperature"] = profile.Temperature;
                 ThinkingRequest.Apply(payload, settings.ChatCompletionsEndpoint, profile.ThinkingMode, profile.ReasoningEffort);
-                Dictionary<string, object> responseObject = await SendAsync(settings, apiKey, payload, cancellationToken);
+                Dictionary<string, object> responseObject = contentDelta == null
+                    ? await SendAsync(settings, apiKey, payload, cancellationToken)
+                    : await SendStreamingAsync(settings, apiKey, payload, cancellationToken, contentDelta);
                 List<object> choices = JsonUtil.List(responseObject, "choices");
                 if (choices.Count == 0)
                 {
@@ -197,7 +200,10 @@ namespace ArcMapAI
                     {
                         try
                         {
-                            object result = new MapToolExecutor().Execute(name, arguments);
+                            MapToolExecutor executor = new MapToolExecutor();
+                            object result = FileTools.CanRunOnBackgroundThread(name)
+                                ? await Task.Run(() => executor.Execute(name, arguments))
+                                : executor.Execute(name, arguments);
                             toolPayload = new Dictionary<string, object> { { "ok", true }, { "result", result } };
                         }
                         catch (Exception ex)
@@ -253,14 +259,53 @@ namespace ArcMapAI
             return message;
         }
 
+        private async Task<Dictionary<string, object>> SendStreamingAsync(LlmSettings settings,
+            string apiKey, Dictionary<string, object> payload, CancellationToken cancellationToken,
+            IProgress<string> contentDelta)
+        {
+            payload["stream"] = true;
+            return await SendCoreAsync(settings, apiKey, payload, cancellationToken, contentDelta);
+        }
+
         private async Task<Dictionary<string, object>> SendAsync(LlmSettings settings, string apiKey, Dictionary<string, object> payload, CancellationToken cancellationToken)
+        {
+            return await SendCoreAsync(settings, apiKey, payload, cancellationToken, null);
+        }
+
+        private async Task<Dictionary<string, object>> SendCoreAsync(LlmSettings settings,
+            string apiKey, Dictionary<string, object> payload, CancellationToken cancellationToken,
+            IProgress<string> contentDelta)
         {
             using (HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Post, settings.ChatCompletionsEndpoint))
             {
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
                 request.Content = new StringContent(JsonUtil.Serialize(payload), Encoding.UTF8, "application/json");
-                using (HttpResponseMessage response = await _http.SendAsync(request, cancellationToken))
+                HttpResponseMessage response;
+                try
                 {
+                    response = await _http.SendAsync(request, contentDelta == null
+                        ? HttpCompletionOption.ResponseContentRead : HttpCompletionOption.ResponseHeadersRead,
+                        cancellationToken);
+                }
+                catch (OperationCanceledException ex)
+                {
+                    // HttpClient 超时同样表现为取消异常。只有用户请求的取消才按
+                    // “已取消”处理，真正的超时应作为错误上抛，避免误导用户。
+                    if (cancellationToken.IsCancellationRequested)
+                        throw;
+                    throw new TimeoutException("模型 API 请求超时（150 秒无响应），请检查网络或稍后重试。", ex);
+                }
+                using (response)
+                {
+                    if (response.IsSuccessStatusCode && contentDelta != null &&
+                        response.Content.Headers.ContentType != null &&
+                        String.Equals(response.Content.Headers.ContentType.MediaType,
+                            "text/event-stream", StringComparison.OrdinalIgnoreCase))
+                    {
+                        using (Stream stream = await response.Content.ReadAsStreamAsync())
+                            return await LlmStreaming.ReadAsync(stream, contentDelta, cancellationToken);
+                    }
+
                     string body = await response.Content.ReadAsStringAsync();
                     if (!response.IsSuccessStatusCode)
                         throw new InvalidOperationException("模型 API 返回 " + (int)response.StatusCode + ": " + Truncate(body, 1000));

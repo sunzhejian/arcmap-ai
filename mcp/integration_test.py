@@ -127,6 +127,27 @@ async def _exercise_mcp(server_path: pathlib.Path, environment: dict[str, str]) 
             assert not reference_layout.isError, _blob(reference_layout)
             assert "apply_reference_layout" in _blob(reference_layout), _blob(reference_layout)
 
+            buffer = await session.call_tool("buffer_features", {
+                "layer": "道路", "distance": 0.005, "unit": "map-units",
+                "output_path": r"C:\analysis\road_buffer.shp",
+            })
+            assert not buffer.isError, _blob(buffer)
+            assert "buffer_features" in _blob(buffer), _blob(buffer)
+
+            clip = await session.call_tool("clip_features", {
+                "layer": "政府点", "clip_layer": "道路缓冲区",
+                "output_path": r"C:\analysis\clipped_points.shp",
+            })
+            assert not clip.isError, _blob(clip)
+            assert "clip_features" in _blob(clip), _blob(clip)
+
+            joined = await session.call_tool("spatial_join_features", {
+                "target_layer": "区县面", "join_layer": "裁剪点",
+                "output_path": r"C:\analysis\point_counts.shp",
+            })
+            assert not joined.isError, _blob(joined)
+            assert "spatial_join_features" in _blob(joined), _blob(joined)
+
 
 def main() -> None:
     MockBridgeHandler.token = uuid.uuid4().hex
@@ -177,6 +198,21 @@ def main() -> None:
         assert MockBridgeHandler.calls[8]["arguments"]["reference_path"] == r"C:\ref\layout.mxd"
         assert MockBridgeHandler.calls[8]["arguments"]["switch_to_layout"] is True
         assert MockBridgeHandler.calls[8]["arguments"]["deduplicate_overlaps"] is True
+        assert MockBridgeHandler.calls[9]["tool"] == "buffer_features"
+        assert MockBridgeHandler.calls[9]["arguments"] == {
+            "layer": "道路", "distance": 0.005, "unit": "map-units",
+            "output_path": r"C:\analysis\road_buffer.shp",
+        }
+        assert MockBridgeHandler.calls[10]["tool"] == "clip_features"
+        assert MockBridgeHandler.calls[10]["arguments"] == {
+            "layer": "政府点", "clip_layer": "道路缓冲区",
+            "output_path": r"C:\analysis\clipped_points.shp",
+        }
+        assert MockBridgeHandler.calls[11]["tool"] == "spatial_join_features"
+        assert MockBridgeHandler.calls[11]["arguments"] == {
+            "target_layer": "区县面", "join_layer": "裁剪点",
+            "output_path": r"C:\analysis\point_counts.shp",
+        }
         print(json.dumps({
             "integration": "ok",
             "mock_bridge": True,

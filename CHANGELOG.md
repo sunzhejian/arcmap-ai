@@ -2,6 +2,112 @@
 
 本项目的所有重要变更记录在此。版本号遵循语义化版本，Git 标签使用 `v` 前缀。
 
+## [0.14.11] - 2026-11-19
+
+### Added
+
+- 新增 `inspect_map_image`：只读提取参考照片尺寸、归一化裁剪区、主色及占比、非白色内容颜色和内容边界；本地照片附件保留 `SourcePath`，复刻提示词会同时要求视觉识别与结构化图像分析。
+- 新增 `compare_map_images`：归一化参考/候选图后计算 MAE、RMSE、相似度、宽高比差异及 8×8 区域平均色差，返回变化网格、双方主色和内容边界；支持独立 `reference_crop / candidate_crop` 排除软件界面并对齐地图区域。
+- 照片复刻流程在导出后按区域差异继续修正并报告实际指标，不再只凭视觉感觉声称相似；图像工具可在后台线程执行，避免阻塞 ArcMap UI。
+
+### Fixed
+
+- 图片归一化使用边缘平铺采样，避免高质量缩放从白色画布采样而生成虚假的浅色边框。
+
+### Verification
+
+- 核心断言 610 项通过；覆盖同图零差异、单网格变化定位、裁剪排除干扰、不同尺寸归一化、色板/内容边界、源路径保留和越界裁剪拒绝。
+- MCP 36 个工具发现通过，新增 `inspect_map_image` 与 `compare_map_images`。
+- 使用两张真实 ArcMap 地图截图验证：同图相似度 100%、MAE/RMSE 均为 0；整图相似度 94.68%，17 个变化网格；按实际地图内容区独立裁剪后相似度 88.62%、宽高比差 0.009943，避免大面积相同软件界面抬高相似度，区域差异定位更敏感。全程只读，未修改当前 MXD。
+
+## [0.14.10] - 2026-11-19
+
+### Added
+
+- 新增 `compare_mxd_style`：既可只读比较两个磁盘 MXD，也可比较参考 MXD 与当前内存文档；逐项输出 `category / target / field / reference_value / candidate_value` 及 different、missing、extra、warning、unsupported 状态。
+- 对比覆盖页面、数据框、图层顺序、可见性、透明度、renderer、符号颜色/尺寸/描边/分级值、标注表达式/字号/过滤条件、布局文字/边界/比例和地图关联；可选把数据源路径差异列为 warning。
+- 复刻协议在执行前先生成结构化差异清单，执行后以同一比较器销号；只有 `difference_count=0` 才能声称数值项一致。原生图例自适应边界单列 warning，去重核验使用过滤后的相对布局顺序。
+- 布局应用新增参考 Z 顺序归一化：原生元素恢复后按 `Reset/Next` 枚举顺序逆序重插，返回 `z_order_normalized / z_order_error`；只读参考未解析而当前已补全的地图环绕关联列为 warning，不误判为样式回退。
+
+### Verification
+
+- 核心断言 586 项通过；覆盖完全一致、数值容差、8 项字段级差异、缺失/多余、图例 warning、关联补全、去重和数据源可选比较。
+- MCP 34 个工具发现通过，`compare_mxd_style` 已加入 stdio 工具目录。
+- 实机同文件对比为 387 项匹配、0 差异；参考与基准两文件对比返回 20 项差异。最终七图层与布局复刻后，`style_values_match=true`、`mismatch_count=0`、`unsupported_count=0`，仅剩 4 项只读参考未解析的地图关联 warning；当前 MXD 未保存，参考文件未修改。
+
+## [0.14.9] - 2026-11-19
+
+### Added
+
+- 新增可收起的队列编辑区：按当前执行顺序列出全部待发送消息，选中后查看原始文本，保存修改时同步更新显示内容、模型提示词和附件上下文。
+- 队列消息支持“上移 / 下移”，正在运行的消息不进入编辑队列；下一条开始执行前会保存当前编辑，队列消耗或清空后自动收起并更新数量。
+- 输入区改为“输入框 + 发送”上行和“队列入口 + 快捷键提示 + 插话/取消”下行，替代三个纵向堆叠的大按钮。
+
+### Verification
+
+- 核心断言 565 项通过；新增插话队首、FIFO、上下移动、边界拒绝、出队以及编辑后提示词同步等队列测试。
+- 已在 ArcMap 10.8.2 / qwen4-max 实机验证 SSE 数字逐段输出；两条排队消息均可查看，首条编辑后列表与编辑框同步，下移后顺序由 A/B 变为 B/A，取消后队列计数归零。
+
+## [0.14.8] - 2026-11-19
+
+### Added
+
+- 聊天切换为 OpenAI 兼容 SSE 流式输出：文本 delta 即时追加到当前回复，工具调用名称和 JSON 参数碎片在本地完整重组；服务端忽略 `stream` 并返回普通 JSON 时自动沿用原响应路径。
+- 输入框在请求运行期间保持可编辑，可继续粘贴截图和文件；新增“排队 / 插话 / 取消”按钮。Enter 发送或排队，Ctrl+Enter 插话；插话消息进入队首并停止当前响应，普通队列保持先进先出。
+- 状态栏在耗时之外增加待执行队列数量；普通取消会同时清空排队消息，避免停止后意外继续发送。
+
+### Fixed
+
+- 流式文本采用同步顺序回调，避免最终答案返回后异步 delta 再落地造成重复追加；中间工具轮次的分析文本不会被误判为最终答复。
+- UTF-8 中文和 SSE CRLF/data 行可跨任意网络分片解析，不再等待整段响应后才显示。
+
+### Verification
+
+- 核心断言 547 项通过；新增 SSE 组包、中文逐字节分片、文本聚合、工具参数碎片重组和流式错误保留测试。
+
+## [0.14.7] - 2026-11-17
+
+### Added
+
+- 新增三个固定参数空间分析工具：`buffer_features`（FULL/ROUND/NONE 缓冲，地理坐标系米制自动 GEODESIC）、`clip_features`（面裁剪，零要素结果合法）、`spatial_join_features`（JOIN_ONE_TO_ONE/KEEP_ALL/INTERSECT，输出 Join_Count/TARGET_FID）。三者均作用于完整底层要素类、不受选择集/定义查询影响，输出为全新 Shapefile 并独立回读后自动加载，禁止覆盖任何同名 sidecar，不保存 MXD。
+- 聊天状态栏在请求运行期间实时显示"最新进度 · 已耗时"（如 `正在思考 · 23s`、`执行工具 · 1m05s`），每秒刷新；取消等待阶段同样计时，长任务不再看起来像卡死。
+
+### Fixed
+
+- 发送按钮在运行中变为"取消"，点击进入取消闭环；模型 API 150 秒超时不再被误报为"已取消"，而是明确的超时错误文案。
+- 纯文件类工具经 `Task.Run` 后台执行，不再冻结 ArcMap UI；工具轨迹面板改为增量追加并保留阅读位置与选区，长任务下不再整段重绘跳动。
+
+### Verification
+
+- 核心断言 528 项通过（含新增 RunStatus 耗时格式 9 项、分析工具 schema/守卫测试）。
+
+## [0.14.6] - 2026-11-11
+
+### Added
+
+- 布局元素新增原生类型标识 `map_surround_kind` 与 `IsLegend`：`MxdStyleReader` 通过 `ILegend` / `IScaleBar` / `INorthArrow` 判定，`inspect_mxd_style` 与 `get_layout_style` 均返回该字段。
+- `LayoutOverlapResolver` 新增 `MapSurroundKind` / `SameElementIdentity` / `ShouldReplaceExistingElement`：去重判定由“同名”升级为“原生类型优先 + 名称回退”，可识别 `Legend` 与 `图例` 等跨语言同类整饰；`MapFrame` 永不替换，`TextElement` 仅同文本替换，比例尺 / 指北针 / 图例不同类绝不互相删除。
+- `apply_reference_layout` 的旧元素清理新增“同类旧整饰替换”，并返回 `replaced_element_details`，逐条记录 `name / element_type / map_surround_name / map_surround_kind / reason / custom_property`，`reason` 区分 `plugin-marker` 与 `same-kind-existing-element`。
+- `ArcObjectPayload.ClassId()` 读取对象 CLSID；`mcp/replicate_sh_result.py` 与 `tools/make_replication_report.py` 新增 `--output-prefix`，证据文件可独立命名、不覆盖历史。
+
+### Fixed
+
+- 跨语言图例残留导致重叠：已保存文档中的英文 `Legend` 与参考中文 `图例` 不再被当作不同元素，重复执行复刻不会叠加第二份图例（修复前实机实测重叠 51.9%）。
+- 用户取消时工具调用不再缺失响应：`LlmAgent` 对已取消的 tool_call 返回 `cancelled=true` 的工具结果且不执行，轨迹状态记为 `blocked`，避免对话因缺少 tool response 而中断。
+- 工具结果分级：`ToolExecutionTrace.ClassifyOutcome` 由布尔 `ok` 改为 `done / partial / failed / unsupported`，`ToolPerformanceStats` 按 outcome 分别计数，部分成功不再被统计为成功。
+- 批次刷新由布尔开关改为加锁深度计数（`_batchDepth`），内层作用域不再清除或提前结束外层待刷新；批次作用域增加释放保护。
+
+### Verification
+
+- 新增跨语言去重、同类替换、MapFrame 保留、TextElement 文本匹配、取消补齐与 outcome 分级断言；2026-11-11 实机时核心断言 427 项通过，0.14.7 起累加至当前 610 项（2026-12-05 复跑 `CORE_TESTS_OK 610`）。
+- 实机（`plugin_version=0.14.6`，证据 `dist/reliability-r1-sh-*` 与 `dist/v0146-r3-sh-*`）：44 条命令全部 done、0 failed；7 图层逐项匹配；`layout_matched=true`、`collision_free=true`、`exact_bounds_matched=true`；应用统计 `applied=5 / verified=1 / deduplicated=2 / replaced_previous_elements=5`；基准与参考 MXD 哈希前后一致，`current_document_saved=false`。
+- 截图 `dist/v0146-r3-layout-result.png`：一个图例、一个指北针、一个比例尺、一个标题，组件互不叠压。
+
+### Known limitations
+
+- v0.14.6 期间（2026-11-11 至 11-17）多次重装迭代且未改版本号，安装器备份中共有 9 个不同 SHA256 的 0.14.6 包，因此本条目不指定单一发布包哈希。
+- 0.14.6 之后至 0.14.11 的代码在 2026-12-05 之前一直未提交；本条目按提交 `2f39a1d` 的实际改动补写。
+
 ## [0.14.5] - 2026-11-09
 
 ### Added

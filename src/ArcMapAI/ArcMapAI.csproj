@@ -64,6 +64,10 @@
       <HintPath>$(ArcObjectsGacRoot)\ESRI.ArcGIS.Geodatabase\v4.0_$(ArcObjectsVersion)__$(ArcObjectsToken)\ESRI.ArcGIS.Geodatabase.dll</HintPath>
       <Private>False</Private><EmbedInteropTypes>False</EmbedInteropTypes>
     </Reference>
+    <Reference Include="ESRI.ArcGIS.Geoprocessing">
+      <HintPath>$(ArcObjectsGacRoot)\ESRI.ArcGIS.Geoprocessing\v4.0_$(ArcObjectsVersion)__$(ArcObjectsToken)\ESRI.ArcGIS.Geoprocessing.dll</HintPath>
+      <Private>False</Private><EmbedInteropTypes>False</EmbedInteropTypes>
+    </Reference>
     <Reference Include="ESRI.ArcGIS.Geometry">
       <HintPath>$(ArcObjectsGacRoot)\ESRI.ArcGIS.Geometry\v4.0_$(ArcObjectsVersion)__$(ArcObjectsToken)\ESRI.ArcGIS.Geometry.dll</HintPath>
       <Private>False</Private><EmbedInteropTypes>False</EmbedInteropTypes>
@@ -93,6 +97,7 @@
     <Compile Include="ExportGeometry.cs" />
     <Compile Include="ToolCallGuard.cs" />
     <Compile Include="ToolExecutionTrace.cs" />
+    <Compile Include="RunStatus.cs" />
     <Compile Include="ToolTracePanel.cs" />
     <Compile Include="ToolExecutionMonitor.cs" />
     <Compile Include="ToolPerformanceStats.cs" />
@@ -100,6 +105,7 @@
     <Compile Include="ArcObjectPayload.cs" />
     <Compile Include="ReferenceStyleModel.cs" />
     <Compile Include="ReferenceStyleChecklist.cs" />
+    <Compile Include="ReferenceStyleDiff.cs" />
     <Compile Include="MxdStyleReader.cs" />
     <Compile Include="LayoutOverlapResolver.cs" />
     <Compile Include="ReferenceStyleApplyPlan.cs" />
@@ -107,14 +113,19 @@
     <Compile Include="MapToolExecutor.ReferenceStyle.cs" />
     <Compile Include="MapToolExecutor.ReferenceLayout.cs" />
     <Compile Include="CartographyMath.cs" />
+    <Compile Include="AnalysisToolSupport.cs" />
     <Compile Include="ToolCatalog.cs" />
     <Compile Include="MapToolExecutor.cs" />
+    <Compile Include="MapToolExecutor.Analysis.cs" />
     <Compile Include="BridgeServer.cs" />
     <Compile Include="AiBridgeExtension.cs" />
     <Compile Include="LlmSettings.cs" />
     <Compile Include="ThinkingRequest.cs" />
     <Compile Include="LlmAgent.cs" />
+    <Compile Include="LlmStreaming.cs" />
+    <Compile Include="ChatMessageQueue.cs" />
     <Compile Include="ChatImageAttachment.cs" />
+    <Compile Include="MapImageAnalysis.cs" />
     <Compile Include="QuickCommands.cs" />
     <Compile Include="QuickCommandSorter.cs" />
     <Compile Include="QuickCommandUsage.cs" />

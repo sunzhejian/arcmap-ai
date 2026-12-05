@@ -25,6 +25,15 @@ namespace ArcMapAI
                 tool == "open_mxd" || tool == "copy_file" || tool == "delete_file";
         }
 
+        public static bool CanRunOnBackgroundThread(string tool)
+        {
+            return String.Equals(tool, "list_directory", StringComparison.Ordinal) ||
+                String.Equals(tool, "read_text_file", StringComparison.Ordinal) ||
+                String.Equals(tool, "copy_file", StringComparison.Ordinal) ||
+                String.Equals(tool, "inspect_map_image", StringComparison.Ordinal) ||
+                String.Equals(tool, "compare_map_images", StringComparison.Ordinal);
+        }
+
         public static object ListDirectory(IDictionary<string, object> args)
         {
             string path = FullPath(args, "path");

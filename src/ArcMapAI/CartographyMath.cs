@@ -61,6 +61,23 @@ namespace ArcMapAI
                 if (candidate > breaks[breaks.Count - 1] && candidate < sortedValues[sortedValues.Count - 1])
                     breaks.Add(candidate);
             }
+            if (classCount == 2 && breaks.Count == 1)
+            {
+                int left = (sortedValues.Count - 1) / 2;
+                int right = sortedValues.Count / 2;
+                double lower = sortedValues[left];
+                double upper = sortedValues[right];
+                while (left > 0 && lower == upper)
+                    lower = sortedValues[--left];
+                while (right < sortedValues.Count - 1 && lower == upper)
+                    upper = sortedValues[++right];
+                if (lower < upper)
+                {
+                    double midpoint = lower + (upper - lower) / 2.0;
+                    if (midpoint > minimum && midpoint < maximum)
+                        breaks.Add(midpoint);
+                }
+            }
             breaks.Add(sortedValues[sortedValues.Count - 1]);
             return breaks.ToArray();
         }

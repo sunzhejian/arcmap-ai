@@ -7,7 +7,7 @@ namespace ArcMapAI
         private static readonly List<Dictionary<string, object>> CachedTools = BuildOpenAiTools();
 
         // The schema is immutable after startup. Reusing it avoids rebuilding
-        // 30 nested tool definitions on every Agent tool round.
+        // 36 nested tool definitions on every Agent tool round.
         public static List<Dictionary<string, object>> CreateOpenAiTools()
         {
             return CachedTools;
@@ -36,6 +36,25 @@ namespace ArcMapAI
             {
                 { "path", Parameter("string", "参考 MXD 文件绝对路径") }
             }, new[] { "path" })));
+            tools.Add(Tool("inspect_map_image", "只读分析参考照片/截图：返回尺寸、归一化裁剪区、主色及占比、非白色内容颜色和内容边界，辅助把视觉判断转成可复核的复刻值；支持 x/y/width/height 均为 0-1 的 crop。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "path", Parameter("string", "PNG/JPEG/BMP/GIF/TIFF 图片绝对路径") },
+                { "crop", ObjectParameter("可选归一化裁剪区 {x,y,width,height}，各项 0-1，用于排除软件界面、只分析地图区域") }
+            }, new[] { "path" })));
+            tools.Add(Tool("compare_map_images", "只读比较参考照片与复刻导出图：归一化尺寸后计算 MAE、RMSE、相似度、宽高比差异、8×8 区域平均色差及变化区域，并返回双方主色和内容边界。支持分别设置 reference_crop/candidate_crop 对齐截图；用于照片复刻后的定量核验，不把数值相似冒充语义一致。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "reference_path", Parameter("string", "参考照片绝对路径") },
+                { "candidate_path", Parameter("string", "复刻或导出图片绝对路径") },
+                { "reference_crop", ObjectParameter("可选参考图归一化裁剪区 {x,y,width,height}，各项 0-1") },
+                { "candidate_crop", ObjectParameter("可选候选图归一化裁剪区 {x,y,width,height}，各项 0-1") }
+            }, new[] { "reference_path", "candidate_path" })));
+            tools.Add(Tool("compare_mxd_style", "只读比较参考 MXD 与当前内存文档，或比较两个磁盘 MXD：逐项返回页面、数据框、图层顺序、可见性/透明度、renderer、符号颜色/尺寸/分级值、标注、布局文字/字号/边界/比例/地图关联的 reference_value 与 candidate_value，并区分 different/missing/extra/warning/unsupported。用于复刻前差异清单和应用后的精准核验，不修改任何文件。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "reference_path", Parameter("string", "作为基准的参考 MXD 绝对路径") },
+                { "candidate_path", Parameter("string", "可选：第二个磁盘 MXD 绝对路径；省略时比较当前 ArcMap 内存文档") },
+                { "deduplicate_overlaps", Parameter("boolean", "是否忽略参考中按复刻规则应主动去重的高重叠地图环绕元素，默认 false；与 apply_reference_layout 默认核验时可传 true") },
+                { "compare_data_sources", Parameter("boolean", "是否把图层数据源路径差异列为 warning，默认 false") }
+            }, new[] { "reference_path" })));
             tools.Add(Tool("get_layer_style", "只读读取当前文档中指定图层的真实显示样式（renderer、符号颜色与尺寸、标注、透明度、可见性），输出格式与 inspect_mxd_style 的图层对象一致；用于应用参考样式后逐项回读核验。", ObjectSchema(new Dictionary<string, object>
             {
                 { "layer", Parameter("string", "图层名称或 list_layers 返回的 path") }
@@ -134,6 +153,25 @@ namespace ArcMapAI
             }, new string[0])));
             tools.Add(Tool("select_features", "按 SQL where 子句选择矢量要素。空 where 表示选择全部。", ObjectSchema(new Dictionary<string, object> { { "layer", Parameter("string", "矢量图层名称或 path") }, { "where_clause", Parameter("string", "ArcObjects 查询条件，例如 POPULATION > 1000；可为空") }, { "selection_method", EnumParameter("选择方式", "new", "add", "subtract") } }, new[] { "layer" })));
             tools.Add(Tool("clear_selection", "清除指定图层或整个地图的选择集。", ObjectSchema(new Dictionary<string, object> { { "layer", Parameter("string", "可选；为空则清除所有图层选择") } }, new string[0])));
+            tools.Add(Tool("buffer_features", "对完整底层矢量要素类执行固定 FULL/ROUND/NONE 缓冲区分析，不受当前选择集或定义查询影响。输出必须是不存在任何同名 sidecar 的绝对 .shp 路径，成功后独立回读并自动加载，不保存 MXD。map-units 使用 PLANAR；投影坐标系米制使用 PLANAR，地理坐标系米制使用 GEODESIC；未知坐标系拒绝米制。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "layer", Parameter("string", "点、多点、线或面图层名称或 list_layers 返回的 path") },
+                { "distance", Parameter("number", "有限正数缓冲距离") },
+                { "unit", EnumParameter("距离单位，默认 map-units；未知坐标系时距离按数据坐标单位解释并返回警告", "map-units", "meters", "kilometers", "feet") },
+                { "output_path", Parameter("string", "新 Shapefile 的绝对 .shp 路径；父目录必须存在，禁止覆盖任何同基础名 sidecar") }
+            }, new[] { "layer", "distance", "output_path" })));
+            tools.Add(Tool("clip_features", "使用面裁剪图层对完整底层矢量要素类执行 Clip，不受当前选择集或定义查询影响。双方空间参考不一致时拒绝执行；均未知时警告后执行。输出可能合法地包含零要素。输出必须是不存在任何同名 sidecar 的绝对 .shp 路径，成功后独立回读并自动加载，不保存 MXD。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "layer", Parameter("string", "待裁剪矢量图层名称或 path") },
+                { "clip_layer", Parameter("string", "面裁剪图层名称或 path") },
+                { "output_path", Parameter("string", "新 Shapefile 的绝对 .shp 路径；父目录必须存在，禁止覆盖") }
+            }, new[] { "layer", "clip_layer", "output_path" })));
+            tools.Add(Tool("spatial_join_features", "对完整底层矢量要素类执行固定 JOIN_ONE_TO_ONE/KEEP_ALL/INTERSECT 空间连接，不受选择集或定义查询影响；输出为每个目标要素生成 Join_Count 和 TARGET_FID。双方空间参考不一致时拒绝执行；输入已有 Join_Count/TARGET_FID 时拒绝。输出必须是不存在任何同名 sidecar 的绝对 .shp 路径，成功后独立回读并自动加载，不保存 MXD。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "target_layer", Parameter("string", "目标矢量图层名称或 path；Join_Count 表示每个目标要素相交的连接要素数") },
+                { "join_layer", Parameter("string", "连接矢量图层名称或 path") },
+                { "output_path", Parameter("string", "新 Shapefile 的绝对 .shp 路径；父目录必须存在，禁止覆盖") }
+            }, new[] { "target_layer", "join_layer", "output_path" })));
             tools.Add(Tool("add_feature_layer", "把本地 Shapefile、文件地理数据库要素类或常见栅格数据加入当前地图；不会移动或修改源数据。", ObjectSchema(new Dictionary<string, object> { { "data_path", Parameter("string", "完整路径，如 C:\\data\\road.shp 或 C:\\data\\city.gdb\\road") }, { "layer_name", Parameter("string", "可选的显示名称") } }, new[] { "data_path" })));
             tools.Add(Tool("remove_layer", "从当前 MXD 移除图层，不删除磁盘数据。执行前应得到用户明确同意。", ObjectSchema(new Dictionary<string, object> { { "layer", Parameter("string", "图层名称或 path") } }, new[] { "layer" })));
             tools.Add(Tool("export_map", "将当前活动视图导出为 PNG、JPEG 或 PDF；按目标 DPI 计算真实像素尺寸，PNG/JPEG 会回读校验宽高。为避免覆盖，目标文件必须不存在。", ObjectSchema(new Dictionary<string, object> { { "output_path", Parameter("string", "不存在的目标文件完整路径") }, { "format", EnumParameter("导出格式", "png", "jpeg", "pdf") }, { "dpi", Parameter("integer", "输出分辨率，72-600，默认 300；像素尺寸按屏幕 96 DPI 缩放") } }, new[] { "output_path" })));
