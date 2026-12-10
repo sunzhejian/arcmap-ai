@@ -29,6 +29,9 @@ namespace ArcMapAI
             Prompt = ChatFileAttachment.BuildPrompt(Text, Files);
             if (Replication)
                 Prompt = ReplicationWorkflow.BuildPrompt(Prompt, Image, Files);
+            else
+                Prompt = IntentParadigms.AppendGuidance(Prompt, Text,
+                    ReplicationWorkflow.HasReference(Image, Files), false);
         }
     }
 

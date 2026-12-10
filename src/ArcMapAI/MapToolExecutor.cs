@@ -97,6 +97,7 @@ namespace ArcMapAI
                 case "open_mxd": return FileTools.OpenMxd(args);
                 case "copy_file": return FileTools.CopyFile(args);
                 case "delete_file": return FileTools.DeleteFile(args);
+                case "extract_zip": return FileTools.ExtractZip(args);
                 case "get_cartography_guidelines": return CartographyGuidelines.Snapshot();
                 case "get_map_info": return GetMapInfo(document);
                 case "list_layers": return ListLayers(document);
@@ -107,6 +108,10 @@ namespace ArcMapAI
                 case "zoom_to_selection": return ZoomToSelection(document);
                 case "set_layer_visibility": return SetLayerVisibility(document, Required(args, "layer"), JsonUtil.Bool(args, "visible", true));
                 case "set_raster_symbology": return SetRasterSymbology(document, args);
+                case "set_raster_classified_colors": return SetRasterClassifiedColors(document, args);
+                case "get_raster_info": return GetRasterInfo(document, args);
+                case "move_layer": return MoveLayer(document, args);
+                case "set_layer_transparency": return SetLayerTransparency(document, args);
                 case "set_vector_symbology": return SetVectorSymbology(document, args);
                 case "set_graduated_colors": return SetGraduatedColors(document, args);
                 case "set_unique_value_colors": return SetUniqueValueColors(document, args);
@@ -118,6 +123,9 @@ namespace ArcMapAI
                 case "clip_features": return ClipFeatures(document, args);
                 case "spatial_join_features": return SpatialJoinFeatures(document, args);
                 case "add_feature_layer": return AddLayer(document, args);
+                case "add_raster_layer": return AddRasterLayer(document, args);
+                case "create_contours": return CreateContours(document, args);
+                case "create_hillshade": return CreateHillShade(document, args);
                 case "remove_layer": return RemoveLayer(document, Required(args, "layer"));
                 case "export_map": return ExportMap(document, args);
                 default: throw new ArgumentException("未知工具: " + tool);

@@ -525,6 +525,154 @@ def add_feature_layer(data_path: str, layer_name: str = "") -> dict[str, Any]:
 
 
 @mcp.tool()
+def extract_zip(
+    archive_path: str,
+    destination_directory: str,
+    max_entries: int = 5000,
+    max_total_bytes: int = 2147483648,
+) -> dict[str, Any]:
+    """把 .zip 解压到全新目录：拒绝覆盖已存在目标、拒绝绝对路径/盘符/.. 越界条目，并限制条目数与总字节。
+
+    仅读取压缩包，不修改它；校验失败时不留下任何已解压文件。
+    """
+    if not 1 <= max_entries <= 100000:
+        raise ValueError("max_entries 必须在 1-100000 之间")
+    if max_total_bytes < 1:
+        raise ValueError("max_total_bytes 必须是正数")
+    return _execute("extract_zip", {
+        "archive_path": archive_path,
+        "destination_directory": destination_directory,
+        "max_entries": max_entries,
+        "max_total_bytes": max_total_bytes,
+    })
+
+
+@mcp.tool()
+def get_raster_info(layer: str, band_index: int = 0) -> dict[str, Any]:
+    """只读读取栅格图层事实：波段数、行列数、像元类型、像元大小、范围、坐标系、已计算统计值与 renderer 类型。
+
+    不计算统计、不写盘；统计缺失时返回 statistics_diagnostic。
+    """
+    return _execute("get_raster_info", {"layer": layer, "band_index": band_index})
+
+
+@mcp.tool()
+def set_raster_classified_colors(
+    layer: str,
+    colors: list[str],
+    breaks: list[float] | None = None,
+    class_count: int = 5,
+    method: str = "manual",
+    labels: list[str] | None = None,
+    sort_ascending: bool = True,
+) -> dict[str, Any]:
+    """把栅格图层改为分级色带（classify-color-ramp）renderer，并回读断点与颜色核验。
+
+    breaks 为每级下界（严格递增，2-64 个，最后一级延伸到栅格最大值）；
+    未传 breaks 时用 class_count + method（equal-interval / quantile / natural-breaks）。
+    colors 数量需等于分级数，或传 2-8 个色带颜色由插件线性插值；labels 数量需等于分级数。
+    不修改源数据。
+    """
+    if not 2 <= class_count <= 64:
+        raise ValueError("class_count 必须在 2-64 之间")
+    if method not in {"manual", "equal-interval", "quantile", "natural-breaks"}:
+        raise ValueError("method 必须为 manual、equal-interval、quantile 或 natural-breaks")
+    if breaks is not None and len(breaks) < 2:
+        raise ValueError("breaks 至少需要 2 个分级下界")
+    payload: dict[str, Any] = {
+        "layer": layer,
+        "colors": colors,
+        "class_count": class_count,
+        "method": method,
+        "sort_ascending": sort_ascending,
+    }
+    if breaks is not None:
+        payload["breaks"] = breaks
+    if labels is not None:
+        payload["labels"] = labels
+    return _execute("set_raster_classified_colors", payload)
+
+
+@mcp.tool()
+def move_layer(layer: str, position: str) -> dict[str, Any]:
+    """调整数据框顶层图层顺序；position 可选 top、bottom、up、down；不修改数据、不保存 MXD。"""
+    if position not in {"top", "bottom", "up", "down"}:
+        raise ValueError("position 必须为 top、bottom、up 或 down")
+    return _execute("move_layer", {"layer": layer, "position": position})
+
+
+@mcp.tool()
+def set_layer_transparency(layer: str, transparency: int) -> dict[str, Any]:
+    """设置图层透明度 0-100（0 为不透明）；支持矢量、栅格与图层组，仅修改当前 MXD 显示。"""
+    if not 0 <= transparency <= 100:
+        raise ValueError("transparency 必须在 0-100 之间")
+    return _execute("set_layer_transparency", {"layer": layer, "transparency": transparency})
+
+
+@mcp.tool()
+def add_raster_layer(data_path: str, layer_name: str = "") -> dict[str, Any]:
+    """把栅格加入当前地图：支持栅格文件、含 hdr.adf 的 ESRI Grid 目录、文件 GDB 栅格数据集；不修改源数据。"""
+    return _execute("add_raster_layer", {"data_path": data_path, "layer_name": layer_name})
+
+
+@mcp.tool()
+def create_contours(
+    layer: str,
+    contour_interval: float,
+    output_path: str,
+    base_contour: float = 0.0,
+    z_factor: float = 1.0,
+) -> dict[str, Any]:
+    """对栅格图层生成等高线（优先 Contour_sa，回退 Contour_3d），输出新 Shapefile 并自动加载。
+
+    output_path 必须是不存在任何同名 sidecar 的绝对 .shp 路径；不保存 MXD、不修改输入栅格。
+    """
+    if contour_interval <= 0:
+        raise ValueError("contour_interval 必须是正数")
+    if z_factor <= 0:
+        raise ValueError("z_factor 必须是正数")
+    return _execute("create_contours", {
+        "layer": layer,
+        "contour_interval": contour_interval,
+        "output_path": output_path,
+        "base_contour": base_contour,
+        "z_factor": z_factor,
+    })
+
+
+@mcp.tool()
+def create_hillshade(
+    layer: str,
+    output_path: str,
+    azimuth: float = 315.0,
+    altitude: float = 45.0,
+    model_shadows: str = "no-shadows",
+    z_factor: float = 1.0,
+) -> dict[str, Any]:
+    """对栅格图层生成山体阴影（优先 HillShade_sa，回退 HillShade_3d），输出 .tif/.img 或 Grid 目录并自动加载。
+
+    model_shadows 可选 no-shadows（默认）或 shadows；目标必须不存在；
+    不保存 MXD、不修改输入栅格。
+    """
+    if not 0 <= azimuth <= 360:
+        raise ValueError("azimuth 必须在 0-360 之间")
+    if not 0 <= altitude <= 90:
+        raise ValueError("altitude 必须在 0-90 之间")
+    if model_shadows not in {"no-shadows", "shadows"}:
+        raise ValueError("model_shadows 必须为 no-shadows 或 shadows")
+    if z_factor <= 0:
+        raise ValueError("z_factor 必须是正数")
+    return _execute("create_hillshade", {
+        "layer": layer,
+        "output_path": output_path,
+        "azimuth": azimuth,
+        "altitude": altitude,
+        "model_shadows": model_shadows,
+        "z_factor": z_factor,
+    })
+
+
+@mcp.tool()
 def remove_layer(layer: str) -> dict[str, Any]:
     """从当前 MXD 移除图层，不删除磁盘数据。仅在用户明确要求移除时调用。"""
     return _execute("remove_layer", {"layer": layer})

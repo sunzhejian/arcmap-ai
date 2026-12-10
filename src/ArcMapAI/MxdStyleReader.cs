@@ -439,9 +439,14 @@ namespace ArcMapAI
                 renderer as IRasterStretchColorRampRenderer;
             if (stretchRenderer == null)
             {
+                IRasterClassifyColorRampRenderer classifyRenderer =
+                    renderer as IRasterClassifyColorRampRenderer;
+                if (classifyRenderer != null)
+                    return ReadClassifyRenderer(rasterLayer, classifyRenderer, result, snapshot);
+
                 snapshot.UnsupportedRendererCount++;
                 result.RasterRendererKind = RasterRendererKindName(renderer);
-                result.UnsupportedReason = "本版只读取与写入拉伸色带（stretch-color-ramp）栅格 renderer；" +
+                result.UnsupportedReason = "本版只读取与写入拉伸色带（stretch-color-ramp）与分级色带（classify-color-ramp）栅格 renderer；" +
                     "当前为 " + result.RasterRendererKind + "，保持原显示不变。";
                 return result;
             }
@@ -497,6 +502,95 @@ namespace ArcMapAI
             if (renderer is IRasterClassifyColorRampRenderer) return "classify-color-ramp";
             if (renderer is IRasterDiscreteColorRenderer) return "discrete-color";
             return "other";
+        }
+
+        // A classified raster renderer exposes per-class upper breaks, labels and
+        // symbols. Every class must resolve to a colour, otherwise the renderer
+        // stays unsupported instead of being guessed.
+        private static ReferenceRendererStyle ReadClassifyRenderer(IRasterLayer rasterLayer,
+            IRasterClassifyColorRampRenderer classify, ReferenceRendererStyle result,
+            ReferenceStyleSnapshot snapshot)
+        {
+            result.RasterRendererKind = "classify-color-ramp";
+            int count = 0;
+            try { count = classify.ClassCount; }
+            catch { }
+            result.ClassCount = count;
+            try
+            {
+                result.HasSortClassesAscending = true;
+                result.SortClassesAscending = classify.SortClassesAscending;
+            }
+            catch { }
+
+            for (int index = 0; index < count && index < MaxRendererClasses; index++)
+            {
+                ReferenceSymbolStyle symbol = new ReferenceSymbolStyle
+                {
+                    SymbolType = "raster-class",
+                    GeometryType = "raster"
+                };
+                try
+                {
+                    symbol.HasBreakValue = true;
+                    symbol.BreakValue = classify.get_Break(index);
+                }
+                catch (Exception ex)
+                {
+                    symbol.NativeError = "读取分级断点失败: " + ex.GetBaseException().Message;
+                }
+                try { symbol.Label = classify.get_Label(index) ?? ""; }
+                catch { }
+                string diagnostic;
+                symbol.Color = RasterSymbolColor.Read(classify.get_Symbol(index), out diagnostic);
+                if (!String.IsNullOrEmpty(diagnostic))
+                    symbol.NativeError = diagnostic;
+                result.Symbols.Add(symbol);
+                snapshot.ExtractedSymbolCount++;
+            }
+
+            // The first class lower bound is the data minimum. Only already
+            // computed statistics are read; nothing is written to the raster.
+            try
+            {
+                IRasterBandCollection bands = rasterLayer.Raster as IRasterBandCollection;
+                if (bands != null && bands.Count > 0)
+                {
+                    IRasterBand band = bands.Item(0);
+                    IRasterStatistics statistics = band == null ? null : band.Statistics;
+                    if (statistics != null && statistics.IsValid)
+                    {
+                        result.HasMinimumBreak = true;
+                        result.MinimumBreak = statistics.Minimum;
+                    }
+                }
+            }
+            catch { }
+
+            if (count == 0)
+            {
+                snapshot.UnsupportedRendererCount++;
+                result.UnsupportedReason = "分级色带 renderer 的分级数为 0，无法复刻。";
+            }
+            else if (result.Symbols.Count < count)
+            {
+                snapshot.UnsupportedRendererCount++;
+                result.UnsupportedReason = "分级色带 renderer 只解析到 " + result.Symbols.Count +
+                    " / " + count + " 个分级。";
+            }
+            else
+            {
+                foreach (ReferenceSymbolStyle symbol in result.Symbols)
+                {
+                    if (String.IsNullOrEmpty(symbol.Color))
+                    {
+                        snapshot.UnsupportedRendererCount++;
+                        result.UnsupportedReason = "分级色带 renderer 存在无法解析颜色的分级符号，不猜测颜色。";
+                        break;
+                    }
+                }
+            }
+            return result;
         }
 
         private static string ColorRampKindName(IColorRamp ramp)

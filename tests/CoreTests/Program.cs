@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -47,6 +48,8 @@ namespace CoreTests
                 TestQuickCommands();
                 TestCommandSorting();
                 TestReplicationWorkflow();
+                TestIntentParadigms();
+                TestReplicationManual();
                 TestLlmContext();
                 TestExportGeometry();
                 TestToolCallGuard();
@@ -56,6 +59,9 @@ namespace CoreTests
                 TestReferenceStyleApplyPlan();
                 TestReferenceLayoutApplyPlan();
                 TestReferenceRasterApplyPlan();
+                TestReferenceClassifyRasterApplyPlan();
+                TestZipToolSupport();
+                TestRasterToolSupport();
                 TestLayoutOverlapResolver();
                 TestReferenceSnapshotCache();
                 TestToolPerformanceStats();
@@ -189,6 +195,105 @@ namespace CoreTests
                 "已有工具执行结果后不应重复催促");
             Assert(!ReplicationWorkflow.ShouldRequestExecution("计划如下…", 0, 1),
                 "只允许一次执行催促");
+            Pass();
+        }
+
+        private static Dictionary<string, object> OkPayload()
+        {
+            return new Dictionary<string, object> { { "ok", true } };
+        }
+
+        private static Dictionary<string, object> FailedPayload()
+        {
+            return new Dictionary<string, object> { { "ok", false } };
+        }
+
+        private static void TestIntentParadigms()
+        {
+            Assert(IntentParadigms.IsReplicationIntent("帮我复刻这张图", true), "明确复刻应识别");
+            Assert(IntentParadigms.IsReplicationIntent("照着这个截图做一份", true), "照着截图应识别为复刻");
+            Assert(IntentParadigms.IsReplicationIntent("把地图做成和参考图一样", false),
+                "强复刻信号不应依赖附件");
+            Assert(IntentParadigms.IsReplicationIntent("please replicate this map", false),
+                "英文复刻应识别");
+            Assert(IntentParadigms.IsReplicationIntent("按这张图做", true),
+                "弱信号加参考材料应识别为复刻");
+            Assert(!IntentParadigms.IsReplicationIntent("按这张图做", false),
+                "没有参考材料时弱信号不应触发复刻");
+            Assert(!IntentParadigms.IsReplicationIntent("怎么手动复刻这个图", true),
+                "求教不应误判为复刻");
+            Assert(!IntentParadigms.IsReplicationIntent("请问怎么复刻", false),
+                "提问式复刻不应误判");
+            Assert(IntentParadigms.IsReplicationIntent("帮我复刻这个图，并告诉我操作步骤", true),
+                "带明确执行指令时不应被提问词压制");
+            Assert(!IntentParadigms.IsReplicationIntent("列出当前图层", false),
+                "普通请求不应误判为复刻");
+            Assert(!IntentParadigms.IsReplicationIntent("", false), "空文本不应识别任何意图");
+            Assert(!IntentParadigms.IsReplicationIntent(null, true), "空文本不应识别任何意图");
+
+            IntentDetection manual = IntentParadigms.Detect("怎么手动复刻这个图", true);
+            Assert(!manual.Replication && manual.Has("manual"), "求教应识别为操作说明意图");
+            IntentDetection export = IntentParadigms.Detect("导出 300 DPI 的 PNG", false);
+            Assert(export.Has("export") && !export.Replication, "导出意图识别错误");
+            Assert(IntentParadigms.Describe(export) == "导出", "意图摘要应给出标题");
+            IntentDetection inspection = IntentParadigms.Detect("检查当前地图的坐标系", false);
+            Assert(inspection.Has("inspection"), "只读检查意图识别错误");
+            Assert(IntentParadigms.Describe(IntentParadigms.Detect("你好", false)) == "",
+                "无意图时摘要应为空");
+
+            string guided = IntentParadigms.AppendGuidance("原始提示", "导出 PNG", false, false);
+            Assert(guided.Contains("【指令范式") && guided.Contains("export_map"), "应追加软约束范式");
+            Assert(guided.Contains("用户明确要求优先"), "范式必须声明为软约束");
+            Assert(IntentParadigms.AppendGuidance("原始提示", "你好", false, false) == "原始提示",
+                "无意图时不应改写提示");
+            Assert(!IntentParadigms.AppendGuidance("原始提示", "帮我复刻这张图", true, true).Contains("【指令范式"),
+                "复刻协议已接管时不再重复追加");
+            Pass();
+        }
+
+        private static void TestReplicationManual()
+        {
+            Assert(!ReplicationManual.IsActionable("list_layers"), "只读工具不应生成手动步骤");
+            Assert(ReplicationManual.IsActionable("export_map"), "写操作应生成手动步骤");
+
+            List<ManualOperation> operations = new List<ManualOperation>
+            {
+                ManualOperation.Create("list_layers", "{}", OkPayload()),
+                ManualOperation.Create("create_contours",
+                    "{\"layer\":\"dem\",\"contour_interval\":60,\"output_path\":\"E:\\\\out\\\\Contour_dem3.shp\"}",
+                    OkPayload()),
+                ManualOperation.Create("set_raster_classified_colors",
+                    "{\"layer\":\"dem\",\"breaks\":[946.3716430664062,956.9460077],\"colors\":[\"#9F1C6A\",\"#AF3A71\"]}",
+                    OkPayload()),
+                ManualOperation.Create("export_map",
+                    "{\"output_path\":\"E:\\\\out\\\\map.png\",\"format\":\"png\",\"dpi\":240}", OkPayload()),
+                ManualOperation.Create("create_hillshade",
+                    "{\"layer\":\"dem\",\"output_path\":\"E:\\\\out\\\\hs.tif\"}", FailedPayload())
+            };
+            string manual = ReplicationManual.Build(operations);
+            Assert(manual.Contains("【复刻操作说明"), "说明标题缺失");
+            Assert(manual.Contains("Contour") && manual.Contains("等高线"), "等高线步骤缺失");
+            Assert(manual.Contains("Contour interval（等高距）: 60"), "等高距参数缺失");
+            Assert(manual.Contains("Symbology → Classified"), "分级符号路径缺失");
+            Assert(manual.Contains("946.3716431"), "断点值应保留 7 位小数");
+            Assert(manual.Contains("#9F1C6A"), "颜色缺失");
+            Assert(manual.Contains("Export Map") && manual.Contains("240 DPI"), "导出步骤缺失");
+            Assert(manual.Contains("只读读取与核验调用 1 次"), "只读调用必须如实计数");
+            Assert(manual.Contains("未成功的调用 1 次"), "失败调用必须如实计数");
+            Assert(!manual.Contains("Hillshade"), "失败步骤不应列入");
+            Assert(ReplicationManual.Build(null) == "", "没有操作时不应生成说明");
+            Assert(ReplicationManual.Build(new List<ManualOperation>()) == "", "空操作列表不应生成说明");
+
+            string fallback = ReplicationManual.Build(new List<ManualOperation>
+            {
+                ManualOperation.Create("mystery_tool", "{\"a\":1}", OkPayload())
+            });
+            Assert(fallback.Contains("mystery_tool") && fallback.Contains("a: 1"),
+                "未知工具应回退为参数说明");
+            Assert(ReplicationManual.Build(new List<ManualOperation>
+            {
+                ManualOperation.Create("list_layers", "{}", OkPayload())
+            }) == "", "只有只读调用时不应生成说明");
             Pass();
         }
 
@@ -1585,7 +1690,7 @@ namespace CoreTests
             Type fileTools = plugin.GetType("ArcMapAI.FileTools", true);
             MethodInfo canRun = fileTools.GetMethod("CanRunOnBackgroundThread",
                 BindingFlags.Public | BindingFlags.Static);
-            string[] backgroundTools = { "list_directory", "read_text_file", "copy_file", "inspect_map_image", "compare_map_images" };
+            string[] backgroundTools = { "list_directory", "read_text_file", "copy_file", "extract_zip", "inspect_map_image", "compare_map_images" };
             foreach (string tool in backgroundTools)
                 Assert((bool)canRun.Invoke(null, new object[] { tool }),
                     "纯文件工具应允许后台执行: " + tool);
@@ -1799,7 +1904,7 @@ namespace CoreTests
         {
             List<Dictionary<string, object>> first = ToolCatalog.CreateOpenAiTools();
             List<Dictionary<string, object>> second = ToolCatalog.CreateOpenAiTools();
-            Assert(first.Count == 36, "工具 schema 数量应为 36");
+            Assert(first.Count == 44, "工具 schema 数量应为 44");
             bool hasStyleInspector = false;
             bool hasStyleApplier = false;
             bool hasStyleReader = false;
@@ -1834,6 +1939,14 @@ namespace CoreTests
             ValidateAnalysisSchema(functions, "compare_mxd_style", new[] { "reference_path" });
             ValidateAnalysisSchema(functions, "inspect_map_image", new[] { "path" });
             ValidateAnalysisSchema(functions, "compare_map_images", new[] { "reference_path", "candidate_path" });
+            ValidateAnalysisSchema(functions, "extract_zip", new[] { "archive_path", "destination_directory" });
+            ValidateAnalysisSchema(functions, "get_raster_info", new[] { "layer" });
+            ValidateAnalysisSchema(functions, "set_raster_classified_colors", new[] { "layer", "colors" });
+            ValidateAnalysisSchema(functions, "move_layer", new[] { "layer", "position" });
+            ValidateAnalysisSchema(functions, "set_layer_transparency", new[] { "layer", "transparency" });
+            ValidateAnalysisSchema(functions, "add_raster_layer", new[] { "data_path" });
+            ValidateAnalysisSchema(functions, "create_contours", new[] { "layer", "contour_interval", "output_path" });
+            ValidateAnalysisSchema(functions, "create_hillshade", new[] { "layer", "output_path" });
             Assert(Object.ReferenceEquals(first, second), "工具 schema 应复用缓存实例");
             Pass();
         }
@@ -2413,6 +2526,265 @@ namespace CoreTests
                 Assert(attachment.JpegBytes[0] == 0xFF && attachment.JpegBytes[1] == 0xD8, "JPEG 文件头错误");
             }
             Pass();
+        }
+
+        private static void TestReferenceClassifyRasterApplyPlan()
+        {
+            Dictionary<string, object> renderer = new Dictionary<string, object>
+            {
+                { "renderer_type", "raster" },
+                { "raster_renderer_kind", "classify-color-ramp" },
+                { "band_index", 0 },
+                { "band_count", 1 },
+                { "class_count", 3 },
+                { "sort_classes_ascending", true },
+                { "symbols", new List<object>
+                    {
+                        new Dictionary<string, object> { { "color", "#9F1C6A" }, { "break_value", 956.9460077 }, { "label", "946.37 - 956.95" } },
+                        new Dictionary<string, object> { { "color", "#B84880" }, { "break_value", 980.5349747 }, { "label", "956.95 - 980.53" } },
+                        new Dictionary<string, object> { { "color", "#656F30" }, { "break_value", 1153.7918701 }, { "label", "980.53 - 1153.79" } }
+                    }
+                }
+            };
+            ReferenceStyleApplyPlan plan = ReferenceStyleApplyPlan.Parse(
+                new Dictionary<string, object>
+                {
+                    { "layer_style", new Dictionary<string, object>
+                        {
+                            { "name", "dem" },
+                            { "renderer", renderer }
+                        }
+                    }
+                });
+            Assert(plan.RasterRendererKind == "classify-color-ramp", "分级色带类型必须原样传递");
+            Assert(plan.ClassBreaks.Count == 3 && plan.ClassColors.Count == 3 && plan.ClassLabels.Count == 3,
+                "分级断点、颜色与标签数量必须等于分级数");
+            AssertClose(plan.ClassBreaks[0], 956.9460077, "第一级断点必须原样传递");
+            Assert(plan.ClassColors[0] == "#9F1C6A" && plan.ClassLabels[2] == "980.53 - 1153.79",
+                "颜色与标签必须原样传递");
+            Assert(plan.HasSortClassesAscending && plan.SortClassesAscending, "排序标志必须原样传递");
+            Assert(plan.Steps.Count == 1 && plan.Steps[0].Status == "pending",
+                "完整可读的分级色带必须计划为 pending 写入");
+
+            Dictionary<string, object> missingColor = new Dictionary<string, object>
+            {
+                { "renderer_type", "raster" },
+                { "raster_renderer_kind", "classify-color-ramp" },
+                { "class_count", 2 },
+                { "symbols", new List<object>
+                    {
+                        new Dictionary<string, object> { { "color", "#9F1C6A" }, { "break_value", 10.0 } },
+                        new Dictionary<string, object> { { "break_value", 20.0 } }
+                    }
+                }
+            };
+            ReferenceStyleApplyPlan blocked = ReferenceStyleApplyPlan.Parse(
+                new Dictionary<string, object>
+                {
+                    { "layer_style", new Dictionary<string, object>
+                        {
+                            { "name", "dem" },
+                            { "renderer", missingColor }
+                        }
+                    }
+                });
+            Assert(blocked.Steps[0].Status == "unsupported", "缺少颜色的分级必须标 unsupported");
+
+            Dictionary<string, object> notAscending = new Dictionary<string, object>
+            {
+                { "renderer_type", "raster" },
+                { "raster_renderer_kind", "classify-color-ramp" },
+                { "class_count", 2 },
+                { "symbols", new List<object>
+                    {
+                        new Dictionary<string, object> { { "color", "#9F1C6A" }, { "break_value", 20.0 } },
+                        new Dictionary<string, object> { { "color", "#656F30" }, { "break_value", 10.0 } }
+                    }
+                }
+            };
+            ReferenceStyleApplyPlan descending = ReferenceStyleApplyPlan.Parse(
+                new Dictionary<string, object>
+                {
+                    { "layer_style", new Dictionary<string, object>
+                        {
+                            { "name", "dem" },
+                            { "renderer", notAscending }
+                        }
+                    }
+                });
+            Assert(descending.Steps[0].Status == "unsupported", "断点非严格递增必须标 unsupported");
+
+            Dictionary<string, object> countMismatch = new Dictionary<string, object>
+            {
+                { "renderer_type", "raster" },
+                { "raster_renderer_kind", "classify-color-ramp" },
+                { "class_count", 3 },
+                { "symbols", new List<object>
+                    {
+                        new Dictionary<string, object> { { "color", "#9F1C6A" }, { "break_value", 10.0 } },
+                        new Dictionary<string, object> { { "color", "#656F30" }, { "break_value", 20.0 } }
+                    }
+                }
+            };
+            ReferenceStyleApplyPlan mismatch = ReferenceStyleApplyPlan.Parse(
+                new Dictionary<string, object>
+                {
+                    { "layer_style", new Dictionary<string, object>
+                        {
+                            { "name", "dem" },
+                            { "renderer", countMismatch }
+                        }
+                    }
+                });
+            Assert(mismatch.Steps[0].Status == "unsupported",
+                "符号数量与 class_count 不一致必须标 unsupported");
+            Pass();
+        }
+
+        private static void TestZipToolSupport()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "arcmap-ai-ziptest-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                string archive = Path.Combine(root, "sample.zip");
+                using (FileStream stream = new FileStream(archive, FileMode.Create, FileAccess.Write))
+                using (ZipArchive zip = new ZipArchive(stream, ZipArchiveMode.Create))
+                {
+                    ZipArchiveEntry nested = zip.CreateEntry("folder/a.txt");
+                    using (StreamWriter writer = new StreamWriter(nested.Open()))
+                        writer.Write("hello");
+                    ZipArchiveEntry top = zip.CreateEntry("b.txt");
+                    using (StreamWriter writer = new StreamWriter(top.Open()))
+                        writer.Write("world");
+                    zip.CreateEntry("folder/");
+                }
+
+                string destination = Path.Combine(root, "out");
+                Dictionary<string, object> result = ZipToolSupport.Extract(archive, destination,
+                    ZipToolSupport.DefaultMaxEntries, ZipToolSupport.DefaultMaxTotalBytes);
+                Assert(Convert.ToInt32(result["extracted_file_count"]) == 2, "应解压 2 个文件");
+                Assert(File.Exists(Path.Combine(destination, "folder", "a.txt")), "嵌套条目必须被解压");
+                Assert(File.Exists(Path.Combine(destination, "b.txt")), "顶层条目必须被解压");
+                Assert(Convert.ToBoolean(result["overwritten"]) == false, "不得覆盖");
+
+                ExpectFailure(delegate { ZipToolSupport.Extract(archive, destination, 10, 1024 * 1024); },
+                    "目标已存在时必须拒绝解压");
+                ExpectFailure(delegate { ZipToolSupport.Extract(archive, Path.Combine(root, "limited"), 1, 1024 * 1024); },
+                    "条目数超限必须拒绝");
+                Assert(Directory.Exists(Path.Combine(root, "limited")) == false,
+                    "校验失败时不得留下目标目录");
+
+                string hostile = Path.Combine(root, "hostile.zip");
+                using (FileStream stream = new FileStream(hostile, FileMode.Create, FileAccess.Write))
+                using (ZipArchive zip = new ZipArchive(stream, ZipArchiveMode.Create))
+                {
+                    ZipArchiveEntry entry = zip.CreateEntry("../escape.txt");
+                    using (StreamWriter writer = new StreamWriter(entry.Open()))
+                        writer.Write("bad");
+                }
+                ExpectFailure(delegate { ZipToolSupport.Extract(hostile, Path.Combine(root, "hostile-out"), 100, 1024 * 1024); },
+                    "越界条目必须拒绝");
+
+                Assert(ZipToolSupport.ResolveEntryPath(root, "a/b.txt") ==
+                    Path.GetFullPath(Path.Combine(root, "a", "b.txt")),
+                    "正常条目路径必须落在根目录内");
+                ExpectFailure(delegate { ZipToolSupport.ResolveEntryPath(root, "../x.txt"); }, ".. 必须拒绝");
+                ExpectFailure(delegate { ZipToolSupport.ResolveEntryPath(root, "C:\\x.txt"); }, "盘符必须拒绝");
+                ExpectFailure(delegate { ZipToolSupport.ResolveEntryPath(root, "\\\\server\\share\\x.txt"); }, "UNC 必须拒绝");
+                ExpectFailure(delegate { ZipToolSupport.ResolveEntryPath(root, "a/../../x.txt"); }, "混合越界必须拒绝");
+                ExpectFailure(delegate { ZipToolSupport.ValidateArchivePath(Path.Combine(root, "missing.zip")); },
+                    "不存在的压缩包必须拒绝");
+                ExpectFailure(delegate { ZipToolSupport.ValidateArchivePath(Path.Combine(root, "sample.txt")); },
+                    "非 .zip 必须拒绝");
+                Pass();
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); }
+                catch { }
+            }
+        }
+
+        private static void TestRasterToolSupport()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "arcmap-ai-rastertest-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                string target = Path.Combine(root, "hillshade.tif");
+                Assert(RasterToolSupport.ValidateRasterOutputPath(target) == Path.GetFullPath(target),
+                    "不存在的 .tif 输出应通过校验");
+                Assert(RasterToolSupport.ValidateRasterOutputPath(Path.Combine(root, "grid")) ==
+                    Path.GetFullPath(Path.Combine(root, "grid")),
+                    "无扩展名的 Grid 目录输出应通过校验");
+                ExpectFailure(delegate { RasterToolSupport.ValidateRasterOutputPath("relative.tif"); },
+                    "相对路径必须拒绝");
+                ExpectFailure(delegate { RasterToolSupport.ValidateRasterOutputPath(Path.Combine(root, "x.png")); },
+                    "不支持的扩展名必须拒绝");
+                ExpectFailure(delegate { RasterToolSupport.ValidateRasterOutputPath(Path.Combine(root, "missing", "x.tif")); },
+                    "父目录不存在必须拒绝");
+                File.WriteAllText(target, "x");
+                ExpectFailure(delegate { RasterToolSupport.ValidateRasterOutputPath(target); },
+                    "已存在的目标必须拒绝覆盖");
+
+                double[] breaks = RasterToolSupport.ValidateBreaks(new List<object> { 10.0, 20.5, 30 });
+                Assert(breaks.Length == 3 && breaks[1] == 20.5, "断点必须按原值解析");
+                ExpectFailure(delegate { RasterToolSupport.ValidateBreaks(new List<object> { 10.0 }); },
+                    "少于 2 个断点必须拒绝");
+                ExpectFailure(delegate { RasterToolSupport.ValidateBreaks(new List<object> { 10.0, 10.0 }); },
+                    "非严格递增必须拒绝");
+                ExpectFailure(delegate { RasterToolSupport.ValidateBreaks(new List<object> { 10.0, "abc" }); },
+                    "非数值必须拒绝");
+
+                List<string> exact = RasterToolSupport.ValidateClassColors(
+                    new List<object> { "#9f1c6a", "#656f30" }, 2);
+                Assert(exact.Count == 2 && exact[0] == "#9F1C6A", "颜色必须规范化");
+                List<string> interpolated = RasterToolSupport.ValidateClassColors(
+                    new List<object> { "#000000", "#FFFFFF" }, 3);
+                Assert(interpolated.Count == 3 && interpolated[0] == "#000000" && interpolated[2] == "#FFFFFF",
+                    "色带必须插值到分级数");
+                ExpectFailure(delegate { RasterToolSupport.ValidateClassColors(new List<object> { "red" }, 1); },
+                    "非法颜色必须拒绝");
+                ExpectFailure(delegate { RasterToolSupport.ValidateClassColors(new List<object> { "#000000" }, 3); },
+                    "单个颜色无法插值必须拒绝");
+
+                Assert(RasterToolSupport.ValidateClassLabels(null, 3) == null, "未提供标签时返回 null");
+                ExpectFailure(delegate { RasterToolSupport.ValidateClassLabels(new List<object> { "a" }, 3); },
+                    "标签数量不符必须拒绝");
+
+                double[] equal = RasterToolSupport.EqualIntervalLowerBreaks(100, 200, 4);
+                Assert(equal.Length == 4, "等间距下界数量必须等于分级数");
+                AssertClose(equal[0], 100, "等间距第一级下界必须等于最小值");
+                AssertClose(equal[1], 125, "等间距第二级下界");
+                AssertClose(equal[3], 175, "等间距最后一级下界");
+                ExpectFailure(delegate { RasterToolSupport.EqualIntervalLowerBreaks(200, 100, 4); },
+                    "最大值不大于最小值必须拒绝");
+
+                List<double> counts = new List<double> { 10, 10, 10, 10 };
+                List<double> edges = new List<double> { 1, 2, 3, 4 };
+                double[] quantile = RasterToolSupport.QuantileLowerBreaks(counts, edges, 0, 4);
+                Assert(quantile.Length == 4, "分位数下界数量必须等于分级数");
+                AssertClose(quantile[0], 0, "分位数第一级下界必须等于最小值");
+                AssertClose(quantile[1], 1, "分位数第二级下界");
+                AssertClose(quantile[3], 3, "分位数最后一级下界");
+                ExpectFailure(delegate
+                {
+                    RasterToolSupport.QuantileLowerBreaks(new List<double>(), new List<double>(), 0, 4);
+                }, "空直方图必须拒绝");
+
+                AssertClose(RasterToolSupport.ValidateContourInterval(10), 10, "等高距应原样通过");
+                ExpectFailure(delegate { RasterToolSupport.ValidateContourInterval(0); }, "等高距必须为正");
+                ExpectFailure(delegate { RasterToolSupport.ValidateAzimuth(400); }, "方位角越界必须拒绝");
+                ExpectFailure(delegate { RasterToolSupport.ValidateAltitude(95); }, "高度角越界必须拒绝");
+                ExpectFailure(delegate { RasterToolSupport.ValidateZFactor(0); }, "z_factor 必须为正");
+                Pass();
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); }
+                catch { }
+            }
         }
 
         private static void ExpectFailure(Action action, string message)

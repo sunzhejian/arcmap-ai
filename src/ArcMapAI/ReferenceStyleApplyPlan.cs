@@ -117,6 +117,13 @@ namespace ArcMapAI
         public double StandardDeviations { get; set; }
         public List<string> ColorRampColors { get; set; }
 
+        // classify-color-ramp renderer plan fields.
+        public List<double> ClassBreaks { get; set; }
+        public List<string> ClassColors { get; set; }
+        public List<string> ClassLabels { get; set; }
+        public bool HasSortClassesAscending { get; set; }
+        public bool SortClassesAscending { get; set; }
+
         public ReferenceStyleApplyPlan()
         {
             TargetLayer = "";
@@ -131,6 +138,9 @@ namespace ArcMapAI
             RasterRendererKind = "";
             StretchType = "";
             ColorRampColors = new List<string>();
+            ClassBreaks = new List<double>();
+            ClassColors = new List<string>();
+            ClassLabels = new List<string>();
         }
 
         public static ReferenceStyleApplyPlan Parse(IDictionary<string, object> args)
@@ -319,10 +329,15 @@ namespace ArcMapAI
                 plan.Steps.Add(Step("renderer", plan.TargetLayer, "unsupported", reference, unsupported));
                 return;
             }
+            if (String.Equals(plan.RasterRendererKind, "classify-color-ramp", StringComparison.Ordinal))
+            {
+                ParseClassifyRasterRenderer(plan, renderer);
+                return;
+            }
             if (!String.Equals(plan.RasterRendererKind, "stretch-color-ramp", StringComparison.Ordinal))
             {
                 plan.Steps.Add(Step("renderer", plan.TargetLayer, "unsupported", reference,
-                    "本版只写入拉伸色带（stretch-color-ramp）栅格 renderer；当前参考为 " +
+                    "本版只写入拉伸色带（stretch-color-ramp）与分级色带（classify-color-ramp）栅格 renderer；当前参考为 " +
                     (plan.RasterRendererKind.Length == 0 ? "unknown" : plan.RasterRendererKind) +
                     "，当前图层 renderer 保持不变。"));
                 return;
@@ -341,6 +356,57 @@ namespace ArcMapAI
             }
             plan.Steps.Add(Step("renderer", plan.TargetLayer, "pending", reference,
                 "按参考波段、拉伸类型与色带颜色重建栅格 renderer。"));
+        }
+
+        // A classified raster reference is only planned when every class has a
+        // readable upper break and colour; anything else stays unsupported.
+        private static void ParseClassifyRasterRenderer(ReferenceStyleApplyPlan plan,
+            IDictionary<string, object> renderer)
+        {
+            int classCount = JsonUtil.Int(renderer, "class_count", 0);
+            plan.HasSortClassesAscending = renderer.ContainsKey("sort_classes_ascending");
+            plan.SortClassesAscending = JsonUtil.Bool(renderer, "sort_classes_ascending", true);
+            List<object> symbols = JsonUtil.List(renderer, "symbols");
+            int count = Math.Min(symbols.Count, MaximumSymbols);
+            bool complete = classCount >= 2 && symbols.Count >= classCount && count == classCount;
+            for (int index = 0; index < count; index++)
+            {
+                Dictionary<string, object> row = JsonUtil.AsObject(symbols[index]);
+                if (row == null)
+                {
+                    complete = false;
+                    continue;
+                }
+                bool hasBreak = row.ContainsKey("break_value");
+                double breakValue = Double(row, "break_value", 0);
+                string color = NormalizeColor(JsonUtil.String(row, "color", ""));
+                string label = JsonUtil.String(row, "label", "");
+                if (!hasBreak || String.IsNullOrEmpty(color))
+                    complete = false;
+                plan.ClassBreaks.Add(breakValue);
+                plan.ClassColors.Add(color);
+                plan.ClassLabels.Add(label);
+            }
+            string reference = "raster/classify-color-ramp；class_count=" + classCount +
+                "；symbols=" + symbols.Count;
+            if (!complete)
+            {
+                plan.Steps.Add(Step("renderer", plan.TargetLayer, "unsupported", reference,
+                    "参考分级色带缺少可解析的断点或颜色（需要 " + classCount +
+                    " 个分级且每级都有 break_value 与 color），不猜测 renderer，当前图层保持不变。"));
+                return;
+            }
+            for (int index = 1; index < plan.ClassBreaks.Count; index++)
+            {
+                if (plan.ClassBreaks[index] <= plan.ClassBreaks[index - 1])
+                {
+                    plan.Steps.Add(Step("renderer", plan.TargetLayer, "unsupported", reference,
+                        "参考分级断点不是严格递增，不写入 renderer。"));
+                    return;
+                }
+            }
+            plan.Steps.Add(Step("renderer", plan.TargetLayer, "pending", reference,
+                "按参考分级断点、颜色与图例文字重建 classify-color-ramp renderer。"));
         }
 
         internal static string NormalizeColor(string value)

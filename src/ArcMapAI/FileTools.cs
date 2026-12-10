@@ -22,7 +22,8 @@ namespace ArcMapAI
         {
             return tool == "get_cartography_guidelines" || tool == "list_directory" ||
                 tool == "read_text_file" || tool == "inspect_mxd" || tool == "inspect_mxd_style" ||
-                tool == "open_mxd" || tool == "copy_file" || tool == "delete_file";
+                tool == "open_mxd" || tool == "copy_file" || tool == "delete_file" ||
+                tool == "extract_zip";
         }
 
         public static bool CanRunOnBackgroundThread(string tool)
@@ -30,8 +31,26 @@ namespace ArcMapAI
             return String.Equals(tool, "list_directory", StringComparison.Ordinal) ||
                 String.Equals(tool, "read_text_file", StringComparison.Ordinal) ||
                 String.Equals(tool, "copy_file", StringComparison.Ordinal) ||
+                String.Equals(tool, "extract_zip", StringComparison.Ordinal) ||
                 String.Equals(tool, "inspect_map_image", StringComparison.Ordinal) ||
                 String.Equals(tool, "compare_map_images", StringComparison.Ordinal);
+        }
+
+        public static object ExtractZip(IDictionary<string, object> args)
+        {
+            int maxEntries = JsonUtil.Int(args, "max_entries", ZipToolSupport.DefaultMaxEntries);
+            long maxTotalBytes = JsonUtilLong(args, "max_total_bytes", ZipToolSupport.DefaultMaxTotalBytes);
+            return ZipToolSupport.Extract(JsonUtil.String(args, "archive_path", ""),
+                JsonUtil.String(args, "destination_directory", ""), maxEntries, maxTotalBytes);
+        }
+
+        private static long JsonUtilLong(IDictionary<string, object> args, string key, long fallback)
+        {
+            object value;
+            if (args == null || !args.TryGetValue(key, out value) || value == null)
+                return fallback;
+            try { return Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture); }
+            catch { return fallback; }
         }
 
         public static object ListDirectory(IDictionary<string, object> args)

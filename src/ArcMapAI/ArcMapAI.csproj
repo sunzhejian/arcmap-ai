@@ -24,6 +24,8 @@
     <Reference Include="System" />
     <Reference Include="System.Core" />
     <Reference Include="System.Drawing" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Security" />
     <Reference Include="System.Web.Extensions" />
@@ -87,11 +89,15 @@
     <Compile Include="AppLog.cs" />
     <Compile Include="ChatFileAttachment.cs" />
     <Compile Include="ReplicationWorkflow.cs" />
+    <Compile Include="IntentParadigms.cs" />
+    <Compile Include="ReplicationManual.cs" />
     <Compile Include="LlmContext.cs" />
     <Compile Include="ConversationMemory.cs" />
     <Compile Include="ConversationStore.cs" />
     <Compile Include="CommandSuggestionLayout.cs" />
     <Compile Include="FileTools.cs" />
+    <Compile Include="ZipToolSupport.cs" />
+    <Compile Include="RasterToolSupport.cs" />
     <Compile Include="JsonUtil.cs" />
     <Compile Include="CartographyGuidelines.cs" />
     <Compile Include="ExportGeometry.cs" />
@@ -117,6 +123,7 @@
     <Compile Include="ToolCatalog.cs" />
     <Compile Include="MapToolExecutor.cs" />
     <Compile Include="MapToolExecutor.Analysis.cs" />
+    <Compile Include="MapToolExecutor.Raster.cs" />
     <Compile Include="BridgeServer.cs" />
     <Compile Include="AiBridgeExtension.cs" />
     <Compile Include="LlmSettings.cs" />

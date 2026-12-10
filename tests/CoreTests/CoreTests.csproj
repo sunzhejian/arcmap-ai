@@ -19,6 +19,8 @@
     <Reference Include="System" />
     <Reference Include="System.Core" />
     <Reference Include="System.Drawing" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Security" />
@@ -72,11 +74,23 @@
     <Compile Include="..\..\src\ArcMapAI\ReplicationWorkflow.cs">
       <Link>Source\ReplicationWorkflow.cs</Link>
     </Compile>
+    <Compile Include="..\..\src\ArcMapAI\IntentParadigms.cs">
+      <Link>Source\IntentParadigms.cs</Link>
+    </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ReplicationManual.cs">
+      <Link>Source\ReplicationManual.cs</Link>
+    </Compile>
     <Compile Include="..\..\src\ArcMapAI\LlmContext.cs">
       <Link>Source\LlmContext.cs</Link>
     </Compile>
     <Compile Include="..\..\src\ArcMapAI\AnalysisToolSupport.cs">
       <Link>Source\AnalysisToolSupport.cs</Link>
+    </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ZipToolSupport.cs">
+      <Link>Source\ZipToolSupport.cs</Link>
+    </Compile>
+    <Compile Include="..\..\src\ArcMapAI\RasterToolSupport.cs">
+      <Link>Source\RasterToolSupport.cs</Link>
     </Compile>
     <Compile Include="..\..\src\ArcMapAI\ToolCatalog.cs">
       <Link>Source\ToolCatalog.cs</Link>

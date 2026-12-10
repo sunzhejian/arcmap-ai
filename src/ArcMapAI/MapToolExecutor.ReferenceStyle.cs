@@ -258,6 +258,8 @@ namespace ArcMapAI
             ReferenceStyleApplyPlan plan, out string unsupportedReason)
         {
             unsupportedReason = null;
+            if (String.Equals(plan.RasterRendererKind, "classify-color-ramp", StringComparison.Ordinal))
+                return BuildReferenceClassifyRenderer(rasterLayer, plan, out unsupportedReason);
             if (plan.ColorRampColors.Count < 2)
             {
                 unsupportedReason = "参考色带可解析颜色不足 2 个，不猜测色带。";
@@ -301,6 +303,96 @@ namespace ArcMapAI
             return "stretch-color-ramp；band_index=" + plan.BandIndex +
                 "；stretch_type=" + plan.StretchType +
                 "；colors=" + String.Join(",", plan.ColorRampColors.ToArray());
+        }
+
+        // Rebuilds a classified raster renderer from the reference breaks,
+        // colours and labels, then reads it back. A mismatch is reported as
+        // unsupported instead of being claimed as replicated.
+        private static string BuildReferenceClassifyRenderer(IRasterLayer rasterLayer,
+            ReferenceStyleApplyPlan plan, out string unsupportedReason)
+        {
+            unsupportedReason = null;
+            if (plan.ClassBreaks.Count < 2 || plan.ClassColors.Count != plan.ClassBreaks.Count)
+            {
+                unsupportedReason = "参考分级断点或颜色数量不足，不猜测 renderer。";
+                return "";
+            }
+            IRasterBandCollection bands = rasterLayer.Raster as IRasterBandCollection;
+            if (bands != null && bands.Count > 1 && plan.BandIndex > 0)
+            {
+                unsupportedReason = "classify-color-ramp renderer 只使用第一个波段；参考 band_index=" +
+                    plan.BandIndex + " 无法写入。";
+                return "";
+            }
+
+            RasterClassifyColorRampRendererClass classifyClass = new RasterClassifyColorRampRendererClass();
+            IRasterClassifyColorRampRenderer classify = (IRasterClassifyColorRampRenderer)classifyClass;
+            IRasterRenderer renderer = (IRasterRenderer)classifyClass;
+            renderer.Raster = rasterLayer.Raster;
+            classify.ClassCount = plan.ClassBreaks.Count;
+            renderer.Update();
+            for (int index = 0; index < plan.ClassBreaks.Count; index++)
+            {
+                classify.set_Break(index, plan.ClassBreaks[index]);
+                classify.set_Symbol(index, CreateRasterClassSymbol(plan.ClassColors[index]));
+                if (index < plan.ClassLabels.Count && plan.ClassLabels[index].Length > 0)
+                    classify.set_Label(index, plan.ClassLabels[index]);
+            }
+            if (plan.HasSortClassesAscending)
+                classify.SortClassesAscending = plan.SortClassesAscending;
+            rasterLayer.Renderer = renderer;
+
+            // The renderer regenerates labels from its breaks; writing the closing
+            // boundary keeps the last legend row ending at the raster maximum.
+            try
+            {
+                IRasterBandCollection bandCollection = rasterLayer.Raster as IRasterBandCollection;
+                if (bandCollection != null && bandCollection.Count > 0)
+                {
+                    IRasterBand band = bandCollection.Item(0);
+                    IRasterStatistics statistics = band == null ? null : band.Statistics;
+                    IRasterClassifyColorRampRenderer attached =
+                        rasterLayer.Renderer as IRasterClassifyColorRampRenderer;
+                    if (statistics != null && statistics.IsValid && attached != null)
+                        attached.set_Break(plan.ClassBreaks.Count, statistics.Maximum);
+                }
+            }
+            catch { }
+
+            IRasterClassifyColorRampRenderer applied = rasterLayer.Renderer as IRasterClassifyColorRampRenderer;
+            if (applied == null)
+            {
+                unsupportedReason = "写入后回读 renderer 不是 classify-color-ramp，不能声称已复刻。";
+                return "";
+            }
+            int appliedCount = applied.ClassCount;
+            if (appliedCount != plan.ClassBreaks.Count)
+            {
+                unsupportedReason = "写入后回读分级数为 " + appliedCount + "，参考为 " +
+                    plan.ClassBreaks.Count + "。";
+                return "";
+            }
+            for (int index = 0; index < appliedCount; index++)
+            {
+                double actualBreak = applied.get_Break(index);
+                if (Math.Abs(actualBreak - plan.ClassBreaks[index]) > 1e-6)
+                {
+                    unsupportedReason = "写入后回读第 " + index + " 级断点为 " +
+                        actualBreak.ToString("R", CultureInfo.InvariantCulture) + "，参考为 " +
+                        plan.ClassBreaks[index].ToString("R", CultureInfo.InvariantCulture) + "。";
+                    return "";
+                }
+                string diagnostic;
+                string actualColor = RasterSymbolColor.Read(applied.get_Symbol(index), out diagnostic);
+                if (!String.Equals(actualColor, plan.ClassColors[index], StringComparison.OrdinalIgnoreCase))
+                {
+                    unsupportedReason = "写入后回读第 " + index + " 级颜色为 " + actualColor +
+                        "，参考为 " + plan.ClassColors[index] + "。" + diagnostic;
+                    return "";
+                }
+            }
+            return "classify-color-ramp；class_count=" + appliedCount +
+                "；colors=" + String.Join(",", plan.ClassColors.ToArray());
         }
 
         private static string BuildReferenceRenderer(IFeatureLayer featureLayer,

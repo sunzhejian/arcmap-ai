@@ -12,7 +12,11 @@ namespace ArcMapAI
     internal sealed class LlmAgent : IDisposable
     {
         private readonly List<Dictionary<string, object>> _messages = new List<Dictionary<string, object>>();
+        private readonly List<ManualOperation> _operations = new List<ManualOperation>();
         private readonly HttpClient _http = new HttpClient();
+
+        // 复刻任务结束后的手动复现说明；由实际执行过的写操作生成，UI 读取后单独发一条消息。
+        public string LastReplicationManual { get; private set; }
 
         public LlmAgent()
         {
@@ -26,7 +30,7 @@ namespace ArcMapAI
             _messages.Add(new Dictionary<string, object>
             {
                 { "role", "system" },
-                { "content", "你是 ArcMap 内的 GIS 助手。需要操作地图时必须调用工具，不得凭空声称完成。先读取地图或图层状态再决策；同名图层使用 path。仅在用户明确要求时才可移除图层，移除图层不等于删除磁盘数据。导出文件不得覆盖。可以使用 list_directory 浏览目录、read_text_file 读取文本、inspect_mxd 不切换文档检查 MXD、open_mxd 在用户要求时打开 MXD；可以使用 copy_file 复制到新路径且不覆盖。delete_file 只移入回收站且不支持目录，必须先向用户明确确认具体路径后才能调用。用户只粘贴文件路径或附加文件时，应先判断意图，必要时使用这些工具。可以使用 set_raster_symbology 修改栅格色带、set_vector_symbology 修改矢量符号、set_graduated_colors 按数值字段分级配色、set_unique_value_colors 按分类字段配色、set_layer_labels 添加标注、compose_map_layout 添加布局标题/图例/比例尺/指北针/来源；这些操作只改当前 MXD 显示，不改源数据。工具失败后如实解释并调整参数，不要伪造结果。用户消息含“【全方位复刻任务】”时，严格按其中的参考读取、基准检查、清单、执行、核验与汇报阶段推进，持续调用工具直到完成或遇到真实阻塞，不得只给计划或把未执行步骤写成已完成。用户可能附上截图：先识别界面、地图要素、字段或错误信息再回答；看不清的细节要明确说明，不能臆测。最终用简体中文简洁汇报实际执行结果、选择数量或文件路径。 " + CartographyGuidelines.PromptSummary }
+                { "content", "你是 ArcMap 内的 GIS 助手。需要操作地图时必须调用工具，不得凭空声称完成。先读取地图或图层状态再决策；同名图层使用 path。仅在用户明确要求时才可移除图层，移除图层不等于删除磁盘数据。导出文件不得覆盖。可以使用 list_directory 浏览目录、read_text_file 读取文本、inspect_mxd 不切换文档检查 MXD、open_mxd 在用户要求时打开 MXD；可以使用 copy_file 复制到新路径且不覆盖。delete_file 只移入回收站且不支持目录，必须先向用户明确确认具体路径后才能调用。用户只粘贴文件路径或附加文件时，应先判断意图，必要时使用这些工具。可以使用 set_raster_symbology 修改栅格色带、set_vector_symbology 修改矢量符号、set_graduated_colors 按数值字段分级配色、set_unique_value_colors 按分类字段配色、set_layer_labels 添加标注、compose_map_layout 添加布局标题/图例/比例尺/指北针/来源；这些操作只改当前 MXD 显示，不改源数据。工具失败后如实解释并调整参数，不要伪造结果。用户消息含“【全方位复刻任务】”时，严格按其中的参考读取、基准检查、清单、执行、核验与汇报阶段推进，持续调用工具直到完成或遇到真实阻塞，不得只给计划或把未执行步骤写成已完成；复刻结束后插件会自动追加【复刻操作说明】（按实际执行的工具生成的 ArcMap 英文界面步骤加中文对照），你不需要重复写这份说明。用户可能附上截图：先识别界面、地图要素、字段或错误信息再回答；看不清的细节要明确说明，不能臆测。最终用简体中文简洁汇报实际执行结果、选择数量或文件路径。 " + CartographyGuidelines.PromptSummary }
             });
         }
 
@@ -79,6 +83,8 @@ namespace ArcMapAI
             if (compacted > 0)
                 AppLog.Info("context", "completed tool messages compacted: " + compacted);
             _messages.Add(CreateUserMessage(userText, image));
+            _operations.Clear();
+            LastReplicationManual = null;
             // No artificial tool-round limit. The user can stop at any time; the
             // HttpClient timeout still applies to each individual API request.
             long round = 0;
@@ -147,6 +153,8 @@ namespace ArcMapAI
                         round++;
                         continue;
                     }
+                    if (replication)
+                        LastReplicationManual = ReplicationManual.Build(_operations);
                     return finalContent;
                 }
 
@@ -213,6 +221,12 @@ namespace ArcMapAI
                             toolPayload = new Dictionary<string, object> { { "ok", false }, { "error", ex.GetBaseException().Message } };
                         }
                     }
+                    try
+                    {
+                        _operations.Add(ManualOperation.Create(name, argumentsJson,
+                            JsonUtil.AsObject(toolPayload)));
+                    }
+                    catch (Exception ex) { AppLog.Error("manual-trace", ex); }
                     if (toolTrace != null)
                     {
                         try { toolTrace(ToolExecutionTrace.Create(name, argumentsJson,

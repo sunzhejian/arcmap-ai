@@ -86,6 +86,13 @@ namespace ArcMapAI
             {
                 { "path", Parameter("string", "要移入回收站的文件绝对路径") }
             }, new[] { "path" })));
+            tools.Add(Tool("extract_zip", "把 .zip 压缩包解压到全新目录：拒绝覆盖已存在的目标，拒绝绝对路径、盘符或 .. 越界条目，并限制条目数与解压总字节。仅读取压缩包，不修改它。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "archive_path", Parameter("string", "要解压的 .zip 绝对路径") },
+                { "destination_directory", Parameter("string", "解压目标目录绝对路径；必须不存在，父目录必须已存在") },
+                { "max_entries", Parameter("integer", "条目数上限，默认 5000，范围 1-100000") },
+                { "max_total_bytes", Parameter("integer", "解压总字节上限，默认 2147483648") }
+            }, new[] { "archive_path", "destination_directory" })));
             tools.Add(Tool("get_map_info", "读取当前 MXD、活动视图、坐标系、范围和图层数量。", ObjectSchema(new Dictionary<string, object>(), new string[0])));
             tools.Add(Tool("list_layers", "列出当前地图全部图层（含图层组），返回可用于后续工具的 path、名称、类型和可见性。", ObjectSchema(new Dictionary<string, object>(), new string[0])));
             tools.Add(Tool("get_layer_fields", "读取矢量图层字段名、别名和类型。", ObjectSchema(new Dictionary<string, object> { { "layer", Parameter("string", "图层名称或 list_layers 返回的 path") } }, new[] { "layer" })));
@@ -102,6 +109,31 @@ namespace ArcMapAI
                 { "band_index", Parameter("integer", "用于渲染的波段索引，从 0 开始，默认 0") },
                 { "invert", Parameter("boolean", "是否反转色带，默认 false") }
             }, new[] { "layer" })));
+            tools.Add(Tool("get_raster_info", "只读读取栅格图层事实：波段数、行列数、像元类型、像元大小、范围、坐标系、已计算的统计值（最小/最大/均值/标准差）与当前 renderer 类型；不计算统计、不写盘。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "layer", Parameter("string", "栅格图层名称或 list_layers 返回的 path") },
+                { "band_index", Parameter("integer", "波段索引，从 0 开始，默认 0") }
+            }, new[] { "layer" })));
+            tools.Add(Tool("set_raster_classified_colors", "把栅格图层改为分级色带（classify-color-ramp）renderer：传 breaks（每级下界，严格递增，最后一级延伸到栅格最大值）或 class_count + method（equal-interval / quantile / natural-breaks）；colors 数量需等于分级数，或传 2-8 个色带颜色由插件线性插值；labels 可选。写入后回读断点与颜色并如实返回是否一致；不修改源数据。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "layer", Parameter("string", "栅格图层名称或 path") },
+                { "breaks", NumberArrayParameter("可选：每级下界，必须严格递增，2-64 个；第一级下界通常取栅格最小值；与 class_count 二选一", 2, 64) },
+                { "class_count", Parameter("integer", "分级数 2-64，默认 5；未传 breaks 时使用") },
+                { "method", EnumParameter("自动分级方法，默认 manual（需配合 breaks）", "manual", "equal-interval", "quantile", "natural-breaks") },
+                { "colors", StringArrayParameter("每级颜色（十六进制）；数量等于分级数，或 2-8 个色带颜色由插件插值", 1, 64) },
+                { "labels", StringArrayParameter("可选：每级图例文字，数量必须等于分级数", 1, 64) },
+                { "sort_ascending", Parameter("boolean", "图例是否按升序排列，默认 true") }
+            }, new[] { "layer", "colors" })));
+            tools.Add(Tool("move_layer", "调整数据框顶层图层顺序：position 可选 top、bottom、up、down；不修改数据、不保存 MXD。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "layer", Parameter("string", "图层名称或 list_layers 返回的 path；仅支持数据框顶层图层") },
+                { "position", EnumParameter("目标位置", "top", "bottom", "up", "down") }
+            }, new[] { "layer", "position" })));
+            tools.Add(Tool("set_layer_transparency", "设置任意支持透明度的图层（图层组、矢量或栅格）透明度 0-100；仅修改当前 MXD 显示，不修改源数据。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "layer", Parameter("string", "图层名称或 list_layers 返回的 path") },
+                { "transparency", Parameter("integer", "透明度百分比，0-100，0 为不透明") }
+            }, new[] { "layer", "transparency" })));
             tools.Add(Tool("set_vector_symbology", "把矢量图层设置为单色符号，可改填充色、描边、线宽、点大小和透明度；仅修改当前 MXD 显示。", ObjectSchema(new Dictionary<string, object>
             {
                 { "layer", Parameter("string", "矢量图层名称或 path") },
@@ -173,6 +205,28 @@ namespace ArcMapAI
                 { "output_path", Parameter("string", "新 Shapefile 的绝对 .shp 路径；父目录必须存在，禁止覆盖") }
             }, new[] { "target_layer", "join_layer", "output_path" })));
             tools.Add(Tool("add_feature_layer", "把本地 Shapefile、文件地理数据库要素类或常见栅格数据加入当前地图；不会移动或修改源数据。", ObjectSchema(new Dictionary<string, object> { { "data_path", Parameter("string", "完整路径，如 C:\\data\\road.shp 或 C:\\data\\city.gdb\\road") }, { "layer_name", Parameter("string", "可选的显示名称") } }, new[] { "data_path" })));
+            tools.Add(Tool("add_raster_layer", "把栅格数据加入当前地图：支持 .tif/.tiff/.img 等栅格文件、包含 hdr.adf 的 ESRI Grid 目录，以及文件地理数据库中的栅格数据集；不会移动或修改源数据。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "data_path", Parameter("string", "栅格数据完整路径，如 C:\\data\\dem（ESRI Grid 目录）、C:\\data\\dem.tif 或 C:\\data\\x.gdb\\dem") },
+                { "layer_name", Parameter("string", "可选的显示名称") }
+            }, new[] { "data_path" })));
+            tools.Add(Tool("create_contours", "对栅格图层执行等高线生成（优先 Contour_sa，失败时回退 Contour_3d）：输出必须是不存在任何同名 sidecar 的绝对 .shp 路径，成功后独立回读并自动加载；不保存 MXD、不修改输入栅格。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "layer", Parameter("string", "输入栅格图层名称或 path") },
+                { "contour_interval", Parameter("number", "等高距，必须是有限正数") },
+                { "base_contour", Parameter("number", "起始等高线值，默认 0") },
+                { "z_factor", Parameter("number", "高程换算系数，默认 1") },
+                { "output_path", Parameter("string", "新 Shapefile 的绝对 .shp 路径；父目录必须存在，禁止覆盖") }
+            }, new[] { "layer", "contour_interval", "output_path" })));
+            tools.Add(Tool("create_hillshade", "对栅格图层执行山体阴影（优先 HillShade_sa，失败时回退 HillShade_3d）：输出为 .tif/.tiff/.img 文件或无扩展名的 ESRI Grid 目录，目标必须不存在；成功后自动加载，不保存 MXD、不修改输入栅格。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "layer", Parameter("string", "输入栅格图层名称或 path") },
+                { "output_path", Parameter("string", "输出栅格绝对路径；父目录必须存在，禁止覆盖") },
+                { "azimuth", Parameter("number", "光源方位角 0-360 度，默认 315") },
+                { "altitude", Parameter("number", "光源高度角 0-90 度，默认 45") },
+                { "model_shadows", EnumParameter("是否计算阴影，默认 no-shadows（ArcGIS 默认）", "no-shadows", "shadows") },
+                { "z_factor", Parameter("number", "高程换算系数，默认 1") }
+            }, new[] { "layer", "output_path" })));
             tools.Add(Tool("remove_layer", "从当前 MXD 移除图层，不删除磁盘数据。执行前应得到用户明确同意。", ObjectSchema(new Dictionary<string, object> { { "layer", Parameter("string", "图层名称或 path") } }, new[] { "layer" })));
             tools.Add(Tool("export_map", "将当前活动视图导出为 PNG、JPEG 或 PDF；按目标 DPI 计算真实像素尺寸，PNG/JPEG 会回读校验宽高。为避免覆盖，目标文件必须不存在。", ObjectSchema(new Dictionary<string, object> { { "output_path", Parameter("string", "不存在的目标文件完整路径") }, { "format", EnumParameter("导出格式", "png", "jpeg", "pdf") }, { "dpi", Parameter("integer", "输出分辨率，72-600，默认 300；像素尺寸按屏幕 96 DPI 缩放") } }, new[] { "output_path" })));
             return tools;
@@ -233,6 +287,30 @@ namespace ArcMapAI
                 { "items", new Dictionary<string, object> { { "type", "string" } } },
                 { "minItems", 2 },
                 { "maxItems", 8 }
+            };
+        }
+
+        private static Dictionary<string, object> StringArrayParameter(string description, int minItems, int maxItems)
+        {
+            return new Dictionary<string, object>
+            {
+                { "type", "array" },
+                { "description", description },
+                { "items", new Dictionary<string, object> { { "type", "string" } } },
+                { "minItems", minItems },
+                { "maxItems", maxItems }
+            };
+        }
+
+        private static Dictionary<string, object> NumberArrayParameter(string description, int minItems, int maxItems)
+        {
+            return new Dictionary<string, object>
+            {
+                { "type", "array" },
+                { "description", description },
+                { "items", new Dictionary<string, object> { { "type", "number" } } },
+                { "minItems", minItems },
+                { "maxItems", maxItems }
             };
         }
     }

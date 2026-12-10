@@ -2,6 +2,74 @@
 
 本项目的所有重要变更记录在此。版本号遵循语义化版本，Git 标签使用 `v` 前缀。
 
+## [0.14.14] - 2026-12-10
+
+### Added
+
+- 新增底层指令范式 `IntentParadigms`：按用户原话识别意图并做“软准备”，不锁死工具、不拦截消息。识别到复刻含义（复刻 / 复现 / 照着做 / 做成和参考一样，以及“按这张图做”这类弱信号配合已附加的参考材料）时自动进入【全方位复刻任务】协议，不再要求先点“复刻”按钮；参考缺失时不阻止发送，由协议要求模型先向用户索取参考材料。
+- 求教式提问（“怎么手动复刻”“请问怎么复刻”）不会误判为执行；同一句里既有提问词又有明确执行指令（“帮我复刻…并告诉我操作步骤”）时仍按复刻准备。
+- 其余基础意图同样给出软范式：操作说明、导出、符号与配色、标注、版面整饰、加载数据、空间分析、只读检查。范式以“【指令范式（软约束，可按需调整）】”追加到提示词，最多 3 条，并声明用户明确要求优先。
+- 新增 `ReplicationManual`：复刻结束后按本次真实执行过的写操作生成【复刻操作说明】，以独立消息发送到对话。步骤是 ArcMap 英文界面路径加中文对照（如 `Right-click the layer → Properties → Symbology → Classified（右键图层 → 属性 → 符号系统 → 分级）`），参数取自实际调用的实参；只读读取与核验调用、失败调用不列入，但在结尾如实计数。
+
+### Changed
+
+- 复刻协议第 8 阶段与系统提示词都声明“操作说明由插件自动追加”，避免模型重复写一份。
+- 手动说明覆盖 30 个写操作工具的英文菜单路径（Add Data、Contour、Hillshade、Classified / Stretched、Graduated colors、Unique values、Labels、Transparency、Table of Contents 拖动与勾选、Layout View / Insert、Export Map、Buffer / Clip / Spatial Join、Extract All 等）；未知工具回退为“插件工具 + 实际参数”，不编造菜单项。
+
+### Verification
+
+- 核心断言 762 项通过（v0.14.13 为 725 项），新增 37 项覆盖：复刻强 / 弱信号、有无参考材料、求教与执行指令的区分、空文本、各基础意图识别、范式追加与软约束声明、复刻协议接管时不重复追加；手动说明的步骤内容、7 位小数断点、颜色、失败与只读计数、未知工具回退、只有只读调用时不生成说明。
+- 用本次地形复刻的真实调用（两次 Contour、HillShade、20 级分级色带、透明度、图层顺序、Export Map 240 DPI）离线生成说明，英文路径、中文对照与参数值逐项核对一致。
+
+### Known limitations
+
+- 意图识别基于关键词与权重，属于软启发式：口语化或隐喻式表达可能识别不到，此时按普通对话处理，用户可直接点“复刻”。
+- 手动说明只覆盖写操作工具对应的界面路径；`apply_reference_layer_style` / `apply_reference_layout` 只给出入口与参考来源，参考样式里的逐类数值仍需用户在界面中照参考 MXD 逐项填写。
+- ArcMap 10.8 默认色带库可能没有插件内置色带名（如 viridis），说明会提示改用最接近色带或自定义颜色逐级填色。
+- 聊天面板内的自动识别与说明发送未在实机 ArcMap 会话中验证；本版只验证了纯逻辑（核心测试）与离线生成的说明文本。
+
+## [0.14.13] - 2026-12-10
+
+### Added
+
+- 新增 `extract_zip`：把 `.zip` 解压到全新目录。目标必须不存在（禁止覆盖），条目先整体校验再写入，拒绝绝对路径、盘符与 `..` 越界条目，并限制条目数（默认 5000）与解压总字节（默认 2 GiB）；校验失败时不留下任何已解压文件。后台线程执行，不需要打开文档。
+- 新增 `add_raster_layer`：支持栅格文件、包含 `hdr.adf` 的 ESRI Grid 目录，以及文件地理数据库中的栅格数据集；`add_feature_layer` 仍只接受原有格式。
+- 新增 `get_raster_info`：只读返回波段数、行列数、像元类型、像元大小、范围、坐标系、已计算统计值（最小/最大/均值/标准差）与当前 renderer 类型；统计缺失时给 `statistics_diagnostic`，不自动写盘计算统计。
+- 新增 `set_raster_classified_colors`：写入 `classify-color-ramp` renderer。`breaks` 为每级下界（严格递增，2-64 个，最后一级延伸到栅格最大值）；也可传 `class_count` + `method`（`equal-interval` / `quantile` / `natural-breaks`，通过 ArcObjects 分类方法 UID 计算，失败时按统计值或直方图回退并如实标注）；`colors` 数量等于分级数，或 2-8 个色带颜色由插件线性插值；`labels` 可选。写入后回读断点、颜色与标签，返回 `breaks_match` / `colors_match` / `labels_match` 与实际值。
+- 新增 `move_layer`：调整数据框顶层图层顺序（`top` / `bottom` / `up` / `down`），返回前后索引与 `moved` 核验结果。
+- 新增 `set_layer_transparency`：设置任意支持透明度的图层（图层组、矢量或栅格）透明度 0-100。
+- 新增 `create_contours`：GP 等高线（优先 `Contour_sa`，失败回退 `Contour_3d`），输出必须是不存在任何同名 sidecar 的 `.shp`，成功后独立回读并自动加载，返回字段与高程字段。
+- 新增 `create_hillshade`：GP 山体阴影（优先 `HillShade_sa`，失败回退 `HillShade_3d`），输出 `.tif`/`.tiff`/`.img` 或无扩展名 Grid 目录，目标必须不存在，成功后自动加载；`model_shadows` 可选 `no-shadows`（默认）或 `shadows`。
+- 栅格分级色带纳入高保真读取与写入：`inspect_mxd_style` / `get_layer_style` 对 `classify-color-ramp` 返回 `class_count`、每级 `break_value`、颜色、图例文字、`sort_classes_ascending` 与统计最小值；`apply_reference_layer_style` 可按参考断点、颜色与标签重建该 renderer，并在回读不一致时标 `unsupported` 而不是声称已复刻。
+
+### Changed
+
+- 栅格 renderer 的 unsupported 原因改为同时覆盖拉伸色带与分级色带；`rgb` / `unique-value` / `discrete-color` / `other` 仍保持 unsupported 并保留原因。
+- 分级色带符号按 ArcObjects 实际要求写入 `ColorSymbol`（`SimpleFillSymbol` 仅作回退），并把收尾边界与显式标签放在 renderer 赋值之后写入，避免标签被 renderer 重新生成覆盖。
+- 符号颜色解析支持 RGB、CMYK、HSV 与灰度四种颜色类型；无法转换的颜色类型标 unsupported，不猜测。
+- `create_hillshade` 按 `HillShade_sa` 的真实参数顺序（`azimuth` / `altitude` / `model_shadows` / `z_factor`）传参；此前的实现会把 `z_factor` 误传给 `model_shadows`。
+- `extract_zip` 纳入 `RunsWithoutDocument` 与后台线程路由；工具目录由 36 个增加到 44 个。
+
+### Verification
+
+- 核心断言 725 项通过（v0.14.12 为 623 项）。新增覆盖：分级色带计划（完整可读 → pending；缺颜色、断点非递增、符号数与 `class_count` 不一致 → unsupported）、ZIP 解压（正常解压、目标已存在拒绝、条目数超限拒绝且不留目录、越界条目拒绝、`..`/盘符/UNC/混合越界路径拒绝、非 `.zip` 与缺失压缩包拒绝）、栅格工具校验（输出路径、breaks 严格递增、颜色规范化与插值、标签数量、等间距与分位数下界、等高距/方位角/高度角/z_factor 边界）、工具目录 44 个 schema 与后台路由。
+- 实机（`plugin_version=0.14.13`，文档 `E:\arcgis\gis课\Ex1\做的.mxd`）：`extract_zip` 解压用户上传的 `Ex1(1).zip` 得到 101 个条目（90 文件 + 11 目录，4,886,186 字节，`overwritten=false`），重复目标目录被拒绝；`get_raster_info` 读到 `dem` 的 486×327、5 m 像元、范围与统计（最小 946.371643、最大 1153.79187、均值 1035.90、标准差 38.24）；`create_hillshade`（`HillShade_sa`）与 `create_contours`（`Contour_sa`，等高距 60 与 20）均成功并自动加载；`move_layer` 两次移动均 `moved=true`；`set_layer_transparency` 写入 30 生效。
+- 分级色带写入实机核验：20 级断点与 20 个颜色回读 `breaks_match=true` / `colors_match=true`，显式标签回读 `labels_match=true`（末行为 `1,138.3370310 - 1,153.7918701`）。
+- 参考 MXD 读取回归：`E:\arcgis\gis课\Ex1\Result\terrain-factors.mxd` 的 `SOS` 分级色带从 unsupported 变为完整可读（9 级、9 个颜色，`unsupported_renderer_count=0`）。
+- 目标图复刻与量化核验：按参考图图例断点与色块重建 `dem` 分级色带，叠加 `HillShade_dem1` 与 `Contour_dem3` / `Contour_dem1`，图层顺序与目标一致（dem → Contour_dem3 → Contour_dem1 → HillShade_dem1）。导出 240 dpi PNG 后按地图区域裁剪比对：相似度 88.81%、MAE 28.531、RMSE 37.971、宽高比差 0.018994，8×8 网格 64 格全部超过变化阈值。证据：`dist/v01413-terrain-replication.png`、`dist/v01413-terrain-replication-evidence.json`。
+
+### Known limitations
+
+- 目标图的等高线标注为 21-250 的高程值，来自未随数据提供的 `dem1` / `dem3` 栅格；本次用现有 `dem`（946.37-1153.79）生成等高线，标注值与线密度无法与目标一致，这是相似度的主要来源。
+- 目标图地图区还有紫色与蓝色线状要素，其图层不在目标截图可见的目录范围内，无法识别与复刻。
+- 目录面板图例文字由 ArcMap 按断点重新生成：前 19 行与目标一致，末行上界在面板中显示为 `0`；renderer 内的显式标签与收尾边界已正确写入（回读可验证），但面板显示无法通过 ArcObjects 控制。
+- 目录面板仍为“按源列出”视图，未切换为目标的“按绘制顺序”视图；该模式不在插件工具范围内。
+- `classify-color-ramp` 只使用栅格第一个波段；`band_index` 大于 0 时拒绝写入并说明原因。
+- 统计与直方图只读取已有值，不主动计算，因此统计缺失的栅格无法自动分级（`equal-interval` / `quantile` / `natural-breaks` 均会明确报错）。
+- `create_contours` / `create_hillshade` 依赖 Spatial Analyst 或 3D Analyst 扩展；工具会依次尝试 `*_sa` 与 `*_3d` 并返回实际使用的 GP 工具名，扩展均不可用时如实失败。
+- `move_layer` 只移动数据框顶层图层，图层组内图层返回 unsupported。
+- 手动断点路径下 `renderer.Update()` 会返回 `E_FAIL`，工具将其记入 `stage_notes` 并继续；最终以回读断点、颜色与标签为准，不以 Update 是否成功为准。
+
 ## [0.14.12] - 2026-12-05
 
 ### Added

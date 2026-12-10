@@ -1330,13 +1330,19 @@ namespace ArcMapAI
             request = null;
             ChatImageAttachment image = _attachedImage;
             List<ChatFileAttachment> files = new List<ChatFileAttachment>(_attachedFiles);
-            bool replication = _replicationMode;
+            bool hasReference = ReplicationWorkflow.HasReference(image, files);
+            bool explicitReplication = _replicationMode;
             string text = _input.Text.Trim();
-            if (replication && !ReplicationWorkflow.HasReference(image, files))
+            if (explicitReplication && !hasReference)
             {
                 _status.Text = "全方位复刻需要至少一张参考图或一个参考文件";
                 return false;
             }
+            // 用户原话里带复刻含义时自动准备复刻，不要求先点“复刻”按钮；参考缺失时由
+            // 复刻协议要求模型先向用户索取参考材料，而不是直接拒绝发送。
+            bool replication = explicitReplication || IntentParadigms.IsReplicationIntent(text, hasReference);
+            if (replication && !explicitReplication)
+                AppLog.Info("intent", "replication intent detected from user text");
             if (String.IsNullOrEmpty(text) && image == null && files.Count == 0)
                 return false;
             if (String.IsNullOrEmpty(text))
@@ -1417,8 +1423,14 @@ namespace ArcMapAI
                     }, contentDelta);
                 if (!finalStreamed)
                     AppendMessage("ArcMap AI", answer, Color.FromArgb(35, 46, 62));
+                string manual = _agent.LastReplicationManual;
+                if (!String.IsNullOrEmpty(manual))
+                    AppendMessage("ArcMap AI · 复刻操作说明", manual, Color.FromArgb(35, 46, 62));
+                string savedAnswer = String.IsNullOrEmpty(manual)
+                    ? answer
+                    : answer + Environment.NewLine + Environment.NewLine + manual;
                 bool saved = await Task.Run(() =>
-                    _memory.AppendExchange(request.Display, answer));
+                    _memory.AppendExchange(request.Display, savedAnswer));
                 if (saved)
                     _status.Text = (request.Replication ? "复刻流程已执行 · " : "完成 · ") + "会话已保存";
                 else

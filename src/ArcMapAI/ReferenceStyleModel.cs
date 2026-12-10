@@ -162,6 +162,10 @@ namespace ArcMapAI
         public string ColorRampError { get; set; }
         public List<string> ColorRampColors { get; set; }
 
+        // classify-color-ramp renderer fields.
+        public bool HasSortClassesAscending { get; set; }
+        public bool SortClassesAscending { get; set; }
+
         public ReferenceRendererStyle()
         {
             RendererType = "";
@@ -206,6 +210,8 @@ namespace ArcMapAI
                     result["invert"] = Invert;
                 if (HasStandardDeviations)
                     result["standard_deviations"] = ReferenceStyleSnapshot.Round(StandardDeviations);
+                if (HasSortClassesAscending)
+                    result["sort_classes_ascending"] = SortClassesAscending;
             }
             if (!String.IsNullOrEmpty(UnsupportedReason))
                 result["unsupported_reason"] = UnsupportedReason;
