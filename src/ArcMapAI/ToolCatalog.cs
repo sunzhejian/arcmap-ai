@@ -7,7 +7,7 @@ namespace ArcMapAI
         private static readonly List<Dictionary<string, object>> CachedTools = BuildOpenAiTools();
 
         // The schema is immutable after startup. Reusing it avoids rebuilding
-        // 36 nested tool definitions on every Agent tool round.
+        // Nested tool definitions on every Agent tool round.
         public static List<Dictionary<string, object>> CreateOpenAiTools()
         {
             return CachedTools;
@@ -87,6 +87,10 @@ namespace ArcMapAI
                 { "path", Parameter("string", "要移入回收站的文件绝对路径") }
             }, new[] { "path" })));
             tools.Add(Tool("get_map_info", "读取当前 MXD、活动视图、坐标系、范围和图层数量。", ObjectSchema(new Dictionary<string, object>(), new string[0])));
+            tools.Add(Tool("get_layer_spatial_info", "只读核对指定矢量或栅格的源坐标系、地图显示坐标系、水平单位和源栅格第一波段像元大小；用于 DEM、河网与流域分析前检查，不投影或修改数据。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "layer", Parameter("string", "图层名称或 list_layers 返回的 path；同名图层优先使用 path") }
+            }, new[] { "layer" })));
             tools.Add(Tool("list_layers", "列出当前地图全部图层（含图层组），返回可用于后续工具的 path、名称、类型和可见性。", ObjectSchema(new Dictionary<string, object>(), new string[0])));
             tools.Add(Tool("get_layer_fields", "读取矢量图层字段名、别名和类型。", ObjectSchema(new Dictionary<string, object> { { "layer", Parameter("string", "图层名称或 list_layers 返回的 path") } }, new[] { "layer" })));
             tools.Add(Tool("zoom_to_layer", "缩放当前视图到指定图层完整范围。", ObjectSchema(new Dictionary<string, object> { { "layer", Parameter("string", "图层名称或 path") } }, new[] { "layer" })));
