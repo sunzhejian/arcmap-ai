@@ -31,6 +31,7 @@
 | 工具 | 作用 |
 | --- | --- |
 | `get_cartography_guidelines` | 内置通用制图准则、配色/分级规则和成图检查表 |
+| `get_layer_spatial_info` | 只读核对源坐标系、地图显示坐标系、水平单位与第一波段像元 XY 大小，适合 DEM、河网与流域分析预检 |
 | `get_map_info` | 文档、活动视图、坐标系、范围、图层数量 |
 | `list_layers` | 图层树、类型、可见性和稳定 path |
 | `get_layer_fields` | 字段名、别名和类型 |

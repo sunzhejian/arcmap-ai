@@ -272,6 +272,12 @@ def get_map_info() -> dict[str, Any]:
 
 
 @mcp.tool()
+def get_layer_spatial_info(layer: str) -> dict[str, Any]:
+    """只读核对图层源坐标系、地图坐标系、水平单位和源栅格第一波段像元大小。layer 优先用 list_layers 的 path。"""
+    return _execute("get_layer_spatial_info", {"layer": layer})
+
+
+@mcp.tool()
 def list_layers() -> dict[str, Any]:
     """列出当前地图全部图层（含图层组），返回 path、名称、类型、可见性；后续工具优先用 path 定位。"""
     return _execute("list_layers")

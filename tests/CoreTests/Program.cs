@@ -92,7 +92,7 @@ namespace CoreTests
 
         private static void TestQuickCommands()
         {
-            Assert(QuickCommands.All.Length == 18, "快捷指令数量应为 18");
+            Assert(QuickCommands.All.Length == 19, "快捷指令数量应为 19");
             HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
             foreach (QuickCommand command in QuickCommands.All)
             {
@@ -102,6 +102,9 @@ namespace CoreTests
                 Assert(!String.IsNullOrWhiteSpace(command.Title), "缺少标题: " + command.Id);
                 Assert(!String.IsNullOrWhiteSpace(command.Prompt), "缺少提示词: " + command.Id);
             }
+            QuickCommand watershed = Array.Find(QuickCommands.All, delegate(QuickCommand c) { return c.Id == "watershed-preflight"; });
+            Assert(watershed != null && watershed.Matches("河网") && watershed.Prompt.Contains("get_layer_spatial_info") &&
+                watershed.Prompt.Contains("不自动修改"), "流域预检指令必须可搜索，并指向只读坐标检查工具");
             QuickCommand raster = Array.Find(QuickCommands.All, delegate(QuickCommand c) { return c.Id == "raster-symbology"; });
             Assert(raster != null, "缺少栅格配色指令");
             Assert(raster.Matches("黑白"), "栅格配色应能匹配中文关键词");
@@ -1799,7 +1802,7 @@ namespace CoreTests
         {
             List<Dictionary<string, object>> first = ToolCatalog.CreateOpenAiTools();
             List<Dictionary<string, object>> second = ToolCatalog.CreateOpenAiTools();
-            Assert(first.Count == 36, "工具 schema 数量应为 36");
+            Assert(first.Count == 37, "工具 schema 数量应为 37");
             bool hasStyleInspector = false;
             bool hasStyleApplier = false;
             bool hasStyleReader = false;

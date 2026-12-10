@@ -99,6 +99,7 @@ namespace ArcMapAI
                 case "delete_file": return FileTools.DeleteFile(args);
                 case "get_cartography_guidelines": return CartographyGuidelines.Snapshot();
                 case "get_map_info": return GetMapInfo(document);
+                case "get_layer_spatial_info": return GetLayerSpatialInfo(document, Required(args, "layer"));
                 case "list_layers": return ListLayers(document);
                 case "get_layer_fields": return GetLayerFields(document, Required(args, "layer"));
                 case "get_layer_style": return GetLayerStyle(document, Required(args, "layer"));
@@ -220,6 +221,97 @@ namespace ArcMapAI
                 { "spatial_reference", map.SpatialReference == null ? "未定义" : map.SpatialReference.Name },
                 { "extent", EnvelopeInfo(view.Extent) }
             };
+        }
+
+        // Read native dataset metadata, not the on-the-fly display projection.
+        private static object GetLayerSpatialInfo(IMxDocument document, string layer)
+        {
+            IMap map = document.FocusMap;
+            LayerEntry entry = FindLayer(map, layer);
+            IFeatureLayer vector = entry.Layer as IFeatureLayer;
+            IRasterLayer rasterLayer = entry.Layer as IRasterLayer;
+            IGeoDataset dataset = null;
+            IRasterBandCollection nativeBands = null;
+            if (vector != null)
+                dataset = vector.FeatureClass as IGeoDataset;
+            else if (rasterLayer != null)
+            {
+                IRaster2 raster = rasterLayer.Raster as IRaster2;
+                IRasterDataset rasterDataset = raster == null ? null : raster.RasterDataset;
+                dataset = rasterDataset as IGeoDataset;
+                nativeBands = rasterDataset as IRasterBandCollection;
+            }
+            else
+                throw new ArgumentException("此检查只支持矢量或栅格图层: " + layer);
+
+            ISpatialReference source = dataset == null ? null : dataset.SpatialReference;
+            AnalysisSpatialReferenceKind kind = SpatialReferenceKind(source);
+            ISpatialReference mapReference = map.SpatialReference;
+            AnalysisSpatialReferenceKind mapKind = SpatialReferenceKind(mapReference);
+            List<string> warnings = new List<string>();
+            bool? matches = null;
+            if (kind == AnalysisSpatialReferenceKind.Unknown)
+                warnings.Add("未能核实源数据坐标系，不能假定单位、面积或距离。");
+            else
+            {
+                if (mapKind != AnalysisSpatialReferenceKind.Unknown)
+                {
+                    matches = SpatialReferencesEqual(source, mapReference, kind, mapKind);
+                    if (matches == false)
+                        warnings.Add("源坐标系与地图显示坐标系不同，显示对齐不能证明数据网格一致。");
+                }
+                else
+                    warnings.Add("地图显示坐标系未定义，不能与源坐标系比较。");
+                if (kind == AnalysisSpatialReferenceKind.Geographic)
+                    warnings.Add("源坐标系使用角度单位，像元大小不能直接当作米；请按分析范围选择适当的投影或测地方法。");
+            }
+
+            object cellSize = null;
+            if (nativeBands != null && nativeBands.Count > 0)
+            {
+                IRasterProps firstBand = nativeBands.Item(0) as IRasterProps;
+                IPnt cell = firstBand == null ? null : firstBand.MeanCellSize();
+                if (cell != null && ValidSpatialSize(cell.X) && ValidSpatialSize(cell.Y))
+                    cellSize = new Dictionary<string, object>
+                    {
+                        { "x", cell.X }, { "y", cell.Y }, { "band_index", 0 },
+                        { "spatial_reference", SpatialReferenceSummary(firstBand.SpatialReference) }
+                    };
+            }
+            if (rasterLayer != null && cellSize == null)
+                warnings.Add("未能核实源栅格像元大小；不会以当前地图显示分辨率代替。");
+
+            return new Dictionary<string, object>
+            {
+                { "layer", entry.Layer.Name }, { "path", entry.Path }, { "type", LayerType(entry.Layer) },
+                { "source_spatial_reference", SpatialReferenceSummary(source) },
+                { "map_spatial_reference", SpatialReferenceSummary(mapReference) },
+                { "source_matches_map", matches }, { "native_cell_size", cellSize },
+                { "warnings", warnings.ToArray() }
+            };
+        }
+
+        private static Dictionary<string, object> SpatialReferenceSummary(ISpatialReference reference)
+        {
+            IProjectedCoordinateSystem projected = reference as IProjectedCoordinateSystem;
+            IGeographicCoordinateSystem geographic = reference as IGeographicCoordinateSystem;
+            ILinearUnit linear = projected == null ? null : projected.CoordinateUnit;
+            IAngularUnit angular = geographic == null ? null : geographic.CoordinateUnit;
+            ISpatialReferenceInfo info = reference as ISpatialReferenceInfo;
+            double metersPerUnit = linear == null ? 0 : linear.MetersPerUnit;
+            return new Dictionary<string, object>
+            {
+                { "name", reference == null ? null : reference.Name },
+                { "kind", SpatialReferenceKind(reference).ToString().ToLowerInvariant() },
+                { "wkid", info == null || info.FactoryCode <= 0 ? (int?)null : info.FactoryCode },
+                { "horizontal_unit", linear != null ? linear.Name : (angular == null ? null : angular.Name) },
+                { "meters_per_horizontal_unit", ValidSpatialSize(metersPerUnit) ? (double?)metersPerUnit : null }
+            };
+        }
+
+        private static bool ValidSpatialSize(double value)
+        {
+            return value > 0 && !Double.IsInfinity(value);
         }
 
         private static object ListLayers(IMxDocument document)

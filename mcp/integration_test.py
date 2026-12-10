@@ -55,6 +55,12 @@ class MockBridgeHandler(BaseHTTPRequestHandler):
             return
         if tool == "get_map_info":
             result = {"document": "mock_demo.mxd", "layer_count_including_groups": 2, "mock": True}
+        elif tool == "get_layer_spatial_info":
+            result = {
+                "path": arguments["layer"], "layer": "DEM_松花江", "source_matches_map": False,
+                "source_spatial_reference": {"kind": "geographic", "horizontal_unit": "Degree"},
+                "native_cell_size": {"x": 0.0002777778, "y": 0.0002777778},
+            }
         elif tool == "set_layer_visibility":
             result = {"layer": arguments["layer"], "visible": arguments["visible"], "mock": True}
         elif tool == "select_features":
@@ -148,6 +154,11 @@ async def _exercise_mcp(server_path: pathlib.Path, environment: dict[str, str]) 
             assert not joined.isError, _blob(joined)
             assert "spatial_join_features" in _blob(joined), _blob(joined)
 
+            spatial = await session.call_tool("get_layer_spatial_info", {"layer": "0/1"})
+            assert not spatial.isError, _blob(spatial)
+            assert "DEM_松花江" in _blob(spatial) and '"horizontal_unit": "Degree"' in _blob(spatial), _blob(spatial)
+            assert '"source_matches_map": false' in _blob(spatial), _blob(spatial)
+
 
 def main() -> None:
     MockBridgeHandler.token = uuid.uuid4().hex
@@ -168,6 +179,7 @@ def main() -> None:
             }), encoding="utf-8")
             environment = os.environ.copy()
             environment["LOCALAPPDATA"] = temporary
+            environment["XDG_STATE_HOME"] = temporary
             environment["HTTP_PROXY"] = "http://127.0.0.1:1"
             environment["HTTPS_PROXY"] = "http://127.0.0.1:1"
             environment.pop("NO_PROXY", None)
@@ -213,6 +225,8 @@ def main() -> None:
             "target_layer": "区县面", "join_layer": "裁剪点",
             "output_path": r"C:\analysis\point_counts.shp",
         }
+        assert MockBridgeHandler.calls[12]["tool"] == "get_layer_spatial_info"
+        assert MockBridgeHandler.calls[12]["arguments"] == {"layer": "0/1"}
         print(json.dumps({
             "integration": "ok",
             "mock_bridge": True,
