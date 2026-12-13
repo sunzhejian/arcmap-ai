@@ -185,6 +185,39 @@ namespace ArcMapAI
             }, new string[0])));
             tools.Add(Tool("select_features", "按 SQL where 子句选择矢量要素。空 where 表示选择全部。", ObjectSchema(new Dictionary<string, object> { { "layer", Parameter("string", "矢量图层名称或 path") }, { "where_clause", Parameter("string", "ArcObjects 查询条件，例如 POPULATION > 1000；可为空") }, { "selection_method", EnumParameter("选择方式", "new", "add", "subtract") } }, new[] { "layer" })));
             tools.Add(Tool("clear_selection", "清除指定图层或整个地图的选择集。", ObjectSchema(new Dictionary<string, object> { { "layer", Parameter("string", "可选；为空则清除所有图层选择") } }, new string[0])));
+            tools.Add(Tool("select_by_location", "按空间关系用 selecting_layer 的要素几何选择 target_layer 要素；只读，不修改源数据。双方空间参考不一致时直接拒绝。selecting_layer 要素数超过 max_features 时截断并在结果中标记 truncated，不得视为完整空间选择。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "target_layer", Parameter("string", "被选择的矢量图层名称或 path") },
+                { "selecting_layer", Parameter("string", "提供几何的矢量图层名称或 path；不能与 target_layer 相同") },
+                { "spatial_relation", EnumParameter("空间关系，默认 intersects", "intersects", "within", "contains", "touches") },
+                { "selection_method", EnumParameter("选择方式，默认 new", "new", "add", "subtract") },
+                { "max_features", Parameter("number", "扫描 selecting_layer 的要素上限，默认 100000，必须为正整数") }
+            }, new[] { "target_layer", "selecting_layer" })));
+            tools.Add(Tool("get_layer_statistics", "只读统计矢量图层数值字段：计数、空值数、最小、最大、总和、均值、标准差。可用 where_clause 过滤；扫描达到 max_features 时截断并在结果中标记 truncated，统计值不得视为全量。非数值字段或不存在字段直接报错。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "layer", Parameter("string", "矢量图层名称或 path") },
+                { "field", Parameter("string", "数值字段名；先用 get_layer_fields 核对") },
+                { "where_clause", Parameter("string", "可选的 ArcObjects 查询条件；为空统计全部要素") },
+                { "max_features", Parameter("number", "扫描要素上限，默认 100000，上限 5000000") }
+            }, new[] { "layer", "field" })));
+            tools.Add(Tool("set_definition_query", "设置或清除图层定义查询（显示过滤）。只改变图层显示状态，不修改源数据，不保存 MXD。写入前先校验 SQL，校验失败不改动图层；结果返回 previous_definition_query 可用于恢复原查询。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "layer", Parameter("string", "矢量图层名称或 path") },
+                { "mode", EnumParameter("set 写入查询，clear 清除查询", "set", "clear") },
+                { "where_clause", Parameter("string", "mode=set 时的 ArcObjects 查询条件；mode=clear 时忽略") }
+            }, new[] { "layer" })));
+            tools.Add(Tool("get_layer_extent_features", "只读统计范围内要素数与密度：默认使用图层范围，也可显式传入 extent；可用 where_clause 过滤。返回范围、面积、面积单位与密度；地理坐标系下面积为平方度，密度仅可相对比较。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "layer", Parameter("string", "矢量图层名称或 path") },
+                { "extent", ObjectSchema(new Dictionary<string, object>
+                    {
+                        { "xmin", Parameter("number", "范围最小 X") },
+                        { "ymin", Parameter("number", "范围最小 Y") },
+                        { "xmax", Parameter("number", "范围最大 X") },
+                        { "ymax", Parameter("number", "范围最大 Y") }
+                    }, new[] { "xmin", "ymin", "xmax", "ymax" }) },
+                { "where_clause", Parameter("string", "可选的 ArcObjects 查询条件") }
+            }, new[] { "layer" })));
             tools.Add(Tool("buffer_features", "对完整底层矢量要素类执行固定 FULL/ROUND/NONE 缓冲区分析，不受当前选择集或定义查询影响。输出必须是不存在任何同名 sidecar 的绝对 .shp 路径，成功后独立回读并自动加载，不保存 MXD。map-units 使用 PLANAR；投影坐标系米制使用 PLANAR，地理坐标系米制使用 GEODESIC；未知坐标系拒绝米制。", ObjectSchema(new Dictionary<string, object>
             {
                 { "layer", Parameter("string", "点、多点、线或面图层名称或 list_layers 返回的 path") },

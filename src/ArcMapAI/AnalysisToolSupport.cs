@@ -107,4 +107,176 @@ namespace ArcMapAI
             return value.ToString("G15", CultureInfo.InvariantCulture);
         }
     }
+
+    // Bounded field statistics. ArcObjects cursors are the only data source;
+    // this accumulator keeps the arithmetic pure and unit-testable, and it never
+    // silently drops rows: once the scan limit is reached it reports truncation.
+    internal sealed class FieldStatisticsAccumulator
+    {
+        private readonly long _limit;
+        private double _sum;
+        private double _sumSquares;
+        private double _min;
+        private double _max;
+
+        public FieldStatisticsAccumulator(long limit)
+        {
+            if (limit <= 0)
+                throw new ArgumentOutOfRangeException("limit", "扫描上限必须为正整数。");
+            _limit = limit;
+            _min = Double.MaxValue;
+            _max = Double.MinValue;
+        }
+
+        public long Scanned { get; private set; }
+        public long Count { get; private set; }
+        public long NullCount { get; private set; }
+        public bool Truncated { get; private set; }
+
+        public bool AddNull()
+        {
+            if (Scanned >= _limit)
+            {
+                Truncated = true;
+                return false;
+            }
+            Scanned++;
+            NullCount++;
+            return true;
+        }
+
+        public bool Add(double value)
+        {
+            if (Scanned >= _limit)
+            {
+                Truncated = true;
+                return false;
+            }
+            if (Double.IsNaN(value) || Double.IsInfinity(value))
+                throw new ArgumentException("统计字段包含非有限数值（NaN/Inf），无法计算统计值。");
+            Scanned++;
+            Count++;
+            _sum += value;
+            _sumSquares += value * value;
+            if (value < _min) _min = value;
+            if (value > _max) _max = value;
+            return true;
+        }
+
+        public Dictionary<string, object> ToDictionary()
+        {
+            double mean = Count == 0 ? 0.0 : _sum / Count;
+            double variance = Count == 0 ? 0.0 : (_sumSquares / Count) - (mean * mean);
+            if (variance < 0) variance = 0;
+            Dictionary<string, object> result = new Dictionary<string, object>
+            {
+                { "scanned", Scanned },
+                { "value_count", Count },
+                { "null_count", NullCount },
+                { "truncated", Truncated },
+                { "scan_limit", _limit }
+            };
+            if (Count > 0)
+            {
+                result["min"] = _min;
+                result["max"] = _max;
+                result["sum"] = _sum;
+                result["mean"] = mean;
+                result["standard_deviation"] = Math.Sqrt(variance);
+            }
+            return result;
+        }
+    }
+
+    // Pure helpers for the read-only spatial analysis tools.
+    internal static class SpatialAnalysisSupport
+    {
+        public const long DefaultScanLimit = 100000;
+        public const long MaximumScanLimit = 5000000;
+
+        public static string NormalizeRelation(string value)
+        {
+            string relation = (value ?? "").Trim().ToLowerInvariant();
+            switch (relation)
+            {
+                case "":
+                case "intersects":
+                    return "intersects";
+                case "within":
+                    return "within";
+                case "contains":
+                    return "contains";
+                case "touches":
+                    return "touches";
+                default:
+                    throw new ArgumentException(
+                        "spatial_relation 仅支持 intersects、within、contains、touches；收到: " + value);
+            }
+        }
+
+        public static string NormalizeSelectionMethod(string value)
+        {
+            string method = (value ?? "").Trim().ToLowerInvariant();
+            switch (method)
+            {
+                case "":
+                case "new":
+                    return "new";
+                case "add":
+                    return "add";
+                case "subtract":
+                    return "subtract";
+                default:
+                    throw new ArgumentException(
+                        "selection_method 仅支持 new、add、subtract；收到: " + value);
+            }
+        }
+
+        public static long ResolveScanLimit(object value)
+        {
+            long limit = DefaultScanLimit;
+            if (value != null)
+            {
+                try { limit = Convert.ToInt64(value, CultureInfo.InvariantCulture); }
+                catch { throw new ArgumentException("max_features 必须是整数。"); }
+            }
+            if (limit <= 0)
+                throw new ArgumentException("max_features 必须为正整数。");
+            if (limit > MaximumScanLimit)
+                throw new ArgumentException("max_features 不能超过 " + MaximumScanLimit + "。");
+            return limit;
+        }
+
+        // ArcObjects field types that can be aggregated numerically. Anything
+        // else must fail loudly instead of being coerced to zero.
+        public static bool IsNumericFieldType(string fieldType)
+        {
+            switch ((fieldType ?? "").Trim())
+            {
+                case "esriFieldTypeDouble":
+                case "esriFieldTypeSingle":
+                case "esriFieldTypeInteger":
+                case "esriFieldTypeSmallInteger":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        public static double EnvelopeArea(double xmin, double ymin, double xmax, double ymax)
+        {
+            double width = xmax - xmin;
+            double height = ymax - ymin;
+            if (width <= 0 || height <= 0)
+                throw new ArgumentException("范围面积必须为正：xmax 必须大于 xmin，ymax 必须大于 ymin。");
+            return width * height;
+        }
+
+        public static double Density(long count, double area)
+        {
+            if (area <= 0)
+                throw new ArgumentException("密度计算要求面积为正。");
+            return count / area;
+        }
+    }
 }

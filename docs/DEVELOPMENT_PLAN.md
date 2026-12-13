@@ -1,7 +1,7 @@
 # ArcMap AI 长期开发计划与验证方案
 
-版本基线：v0.14.12
-更新日期：2026-12-05
+版本基线：v0.15.0
+更新日期：2026-12-13
 目标平台：Windows 10/11、ArcMap 10.8.x、.NET Framework 4.8、Python 3.10+
 
 ## 1. 当前基线
@@ -88,6 +88,9 @@
 | v0.14.10 | 结构化差异比对与 Z 顺序 | `compare_mxd_style`、复刻前后销号、布局 Z 顺序归一化 | 核心断言 586 项通过；34 工具；复刻后 `mismatch_count=0` |
 | v0.14.11 | 照片参考量化 | `inspect_map_image` / `compare_map_images`、MAE / RMSE / 相似度 / 变化网格、按区域差异继续修正 | 核心断言 610 项通过；36 工具；同图相似度 100% |
 | v0.14.12 | 栅格 renderer 高保真闭环 | 拉伸色带栅格读取与写入、多段色带端点读取、unsupported 诚实护栏、`verify_raster_replication.py` | 核心断言 623 项通过；实机 `dem1` 逐字段一致，`differences=[]` |
+| v0.14.13 | 栅格工具补齐与分级色带 | `extract_zip` / `add_raster_layer` / `get_raster_info` / `set_raster_classified_colors` / `move_layer` / `set_layer_transparency` / `create_contours` / `create_hillshade`；分级色带纳入高保真读写 | 核心断言 725 项通过；44 工具；地形复刻量化相似度 88.81% |
+| v0.14.14 | 复刻意图识别与操作说明 | `IntentParadigms` 软识别、`ReplicationManual` 复刻操作说明、30 个写操作工具的界面路径 | 核心断言 762 项通过；面板内行为未实机验证（见发布说明） |
+| v0.15.0 | 只读空间分析 | `select_by_location` / `get_layer_statistics` / `set_definition_query` / `get_layer_extent_features`；退化范围前置校验 | 核心断言 803 项通过；48 工具；实机 7 条必错路径全部明确报错，源数据哈希不变 |
 | v0.15.0 | 只读空间分析 | 按位置选择、字段统计、定义查询、范围密度分析 | 不写源数据，坐标系/空结果/大图层边界通过 |
 | v0.16.0 | 分析结果产出 | 缓冲、裁剪、相交到新数据，输出预检与失败清理 | 输入哈希不变，输出非空且坐标系/要素数正确 |
 | v0.17.0 | 会话与规模化体验 | 会话搜索/重命名/导出、样式模板、批量任务恢复 | 大会话不卡顿，中断后可续作，配置可迁移 |
@@ -153,15 +156,15 @@ v0.14.0 交付只读参考模型与结构化复刻清单；v0.14.1 交付 `apply
 
 **出口条件**：课程示例 MXD 完成属性与视觉双验收；无法读取的原始样式被明确列出；参考文件哈希不变。
 
-### Phase C：v0.15.0 只读空间分析
+### Phase C：v0.15.0 只读空间分析（已交付）
 
-1. `select_by_location`：intersects、within、contains、touches；支持新建/追加选择。
-2. `get_layer_statistics`：计数、最小/最大/均值/总和，限制扫描量并报告是否截断。
-3. `set_definition_query`：显示过滤与清除；保存原查询以便恢复。
-4. `get_layer_extent_features`：范围数量与密度，服务标注和分级决策。
-5. 坐标系不同、空图层、空选择、错误字段类型必须返回明确错误。
+1. `select_by_location`：intersects、within、contains、touches；支持新建/追加选择。**已交付**（另支持 subtract 与 `max_features` 截断）。
+2. `get_layer_statistics`：计数、最小/最大/均值/总和，限制扫描量并报告是否截断。**已交付**（另含空值数与总体标准差）。
+3. `set_definition_query`：显示过滤与清除；保存原查询以便恢复。**已交付**（写入前校验 SQL，返回 `previous_definition_query`）。
+4. `get_layer_extent_features`：范围数量与密度，服务标注和分级决策。**已交付**（面积单位按坐标系标注，未知/地理坐标系仅可相对比较）。
+5. 坐标系不同、空图层、空选择、错误字段类型必须返回明确错误。**已交付**（实机 7 条必错路径全部明确报错）。
 
-**出口条件**：10 万要素测试有耗时记录；源数据哈希和修改时间不变；无静默空间关系误判。
+**出口条件核对**：10 万要素耗时记录 **未满足**（可用课程数据仅 4–9 个要素，只有小数据量真实耗时；截断逻辑以 `max_features=1` 实机验证）；源数据哈希和修改时间不变 **已满足**；无静默空间关系误判 **已满足**（退化范围前置校验、空间参考不一致直接拒绝）。
 
 ### Phase D：v0.16.0 分析结果产出
 

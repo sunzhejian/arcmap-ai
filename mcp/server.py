@@ -495,6 +495,72 @@ def clear_selection(layer: str = "") -> dict[str, Any]:
 
 
 @mcp.tool()
+def select_by_location(
+    target_layer: str,
+    selecting_layer: str,
+    spatial_relation: str = "intersects",
+    selection_method: str = "new",
+    max_features: int = 100000,
+) -> dict[str, Any]:
+    """按空间关系用 selecting_layer 的几何选择 target_layer 要素；只读，不修改源数据。"""
+    if spatial_relation not in {"intersects", "within", "contains", "touches"}:
+        raise ValueError("spatial_relation 必须为 intersects、within、contains 或 touches")
+    if selection_method not in {"new", "add", "subtract"}:
+        raise ValueError("selection_method 必须为 new、add 或 subtract")
+    if max_features <= 0:
+        raise ValueError("max_features 必须为正整数")
+    return _execute("select_by_location", {
+        "target_layer": target_layer,
+        "selecting_layer": selecting_layer,
+        "spatial_relation": spatial_relation,
+        "selection_method": selection_method,
+        "max_features": max_features,
+    })
+
+
+@mcp.tool()
+def get_layer_statistics(
+    layer: str,
+    field: str,
+    where_clause: str = "",
+    max_features: int = 100000,
+) -> dict[str, Any]:
+    """只读统计矢量图层数值字段；扫描达到 max_features 时截断并标记 truncated。"""
+    if max_features <= 0:
+        raise ValueError("max_features 必须为正整数")
+    return _execute("get_layer_statistics", {
+        "layer": layer, "field": field, "where_clause": where_clause,
+        "max_features": max_features,
+    })
+
+
+@mcp.tool()
+def set_definition_query(layer: str, mode: str = "set", where_clause: str = "") -> dict[str, Any]:
+    """设置或清除图层定义查询；只改显示过滤，不修改源数据，返回 previous_definition_query 可恢复。"""
+    if mode not in {"set", "clear"}:
+        raise ValueError("mode 必须为 set 或 clear")
+    return _execute("set_definition_query", {
+        "layer": layer, "mode": mode, "where_clause": where_clause,
+    })
+
+
+@mcp.tool()
+def get_layer_extent_features(
+    layer: str,
+    extent: dict[str, float] | None = None,
+    where_clause: str = "",
+) -> dict[str, Any]:
+    """只读统计范围内要素数与密度；默认使用图层范围，可显式传入 extent。"""
+    arguments: dict[str, Any] = {"layer": layer, "where_clause": where_clause}
+    if extent is not None:
+        missing = [key for key in ("xmin", "ymin", "xmax", "ymax") if key not in extent]
+        if missing:
+            raise ValueError("extent 缺少字段: " + ", ".join(missing))
+        arguments["extent"] = {key: float(extent[key]) for key in ("xmin", "ymin", "xmax", "ymax")}
+    return _execute("get_layer_extent_features", arguments)
+
+
+@mcp.tool()
 def buffer_features(layer: str, distance: float, output_path: str, unit: str = "map-units") -> dict[str, Any]:
     """执行固定 FULL/ROUND/NONE 矢量缓冲；完整要素类输入，输出新 Shapefile 并自动加载。"""
     return _execute("buffer_features", {

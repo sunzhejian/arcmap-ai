@@ -123,6 +123,7 @@
     <Compile Include="ToolCatalog.cs" />
     <Compile Include="MapToolExecutor.cs" />
     <Compile Include="MapToolExecutor.Analysis.cs" />
+    <Compile Include="MapToolExecutor.SpatialAnalysis.cs" />
     <Compile Include="MapToolExecutor.Raster.cs" />
     <Compile Include="BridgeServer.cs" />
     <Compile Include="AiBridgeExtension.cs" />

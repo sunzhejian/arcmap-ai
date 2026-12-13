@@ -2,6 +2,43 @@
 
 本项目的所有重要变更记录在此。版本号遵循语义化版本，Git 标签使用 `v` 前缀。
 
+## [0.15.0] - 2026-12-13
+
+### Added
+
+- 新增 `select_by_location`：按空间关系（`intersects` / `within` / `contains` / `touches`）用 `selecting_layer` 的要素几何选择 `target_layer` 要素，支持 `new` / `add` / `subtract`；逐要素累积选择，扫描上限 `max_features`（默认 100000），超限时标记 `truncated` 并在 `note` 中说明结果不可视为完整空间选择。
+- 新增 `get_layer_statistics`：只读统计数值字段的扫描数、有效值数、空值数、最小、最大、总和、均值与总体标准差；支持 `where_clause` 过滤与 `max_features` 扫描上限（默认 100000，上限 5000000），截断如实标记。
+- 新增 `set_definition_query`：`set` / `clear` 两种模式，写入前先用 `FeatureCount` 校验 SQL，校验失败不改动图层；返回 `previous_definition_query`、`definition_query`、`visible_features` 与 `total_features`，可据此恢复原查询。
+- 新增 `get_layer_extent_features`：只读统计范围内要素数、面积、面积单位与密度；默认使用图层范围，也可显式传入 `extent`；支持 `where_clause`。
+- 新增纯逻辑支撑 `FieldStatisticsAccumulator` 与 `SpatialAnalysisSupport`（空间关系/选择方式归一化、扫描上限解析、数值字段类型判定、范围面积与密度），均纳入核心测试。
+- 新增实机核验脚本 `mcp/verify_spatial_analysis.py`。
+
+### Changed
+
+- MCP 工具数由 44 增至 48。
+- 退化范围（`xmax <= xmin` 或 `ymax <= ymin`）在 `PutCoords` 之前显式拒绝：ArcObjects 会自动归一化反向包络，若不前置校验会静默接受错误请求。
+- 范围密度的 `note` 按坐标系区分：地理坐标系提示面积为平方度、密度仅可相对比较；坐标系未定义时提示单位未知。
+
+### Verification
+
+- 核心断言 803 项通过（v0.14.14 为 762 项），新增 41 项覆盖空间关系与选择方式归一化、扫描上限边界、数值字段类型判定、统计累加（值/空值/截断/NaN 拒绝/总体标准差）、范围面积与密度退化拒绝，以及四个新工具在目录中的存在性。
+- 实机（`plugin_version=0.15.0`，文档 `E:\arcgis\gis课\Chp5\Ex1\shanghai.mxd`）：38 条命令，其中 7 条为预期错误路径、0 条失败。
+  - `get_layer_statistics`：数值字段 4 个值，`min=1 / max=4 / sum=10 / mean=2.5 / standard_deviation=1.118033988749895`，`truncated=false`；`max_features=1` 时 `truncated=true`。
+  - `select_by_location`：按真实数据搜索相交组合，`区县政府` × `双线河` 为 0（真实不相交，如实记录），最终命中组合选中 1 个要素；`touches` + `add` 正常执行。
+  - `set_definition_query`：`set` 后 `visible_features=4`，`clear` 后 `definition_query` 恢复为空并返回 `previous_definition_query`。
+  - `get_layer_extent_features`：图层范围 `feature_count=3`、`area=0.0016332175049997807`、`density=1836.864955718438`、`area_unit=unknown`（该文档坐标系未定义，已在 note 中说明）。
+  - 预期错误路径全部明确报错：非数值字段、字段不存在、同一图层、未知空间关系、无效 SQL（未改动图层）、范围缺字段、退化范围。
+  - 源数据 SHA256 与修改时间前后一致，`current_document_saved=false`；定义查询与选择集在收尾时恢复。
+- 真实耗时记录（`dist/v0150-spatial-analysis-commands.json`）：`get_layer_statistics` 14.1–29.7 ms，`get_layer_extent_features` 27.5–64.6 ms，`set_definition_query` 216.2–491.0 ms，`select_by_location` 60.8–756.2 ms（逐要素累积，耗时随 `selecting_layer` 要素数增长）。
+
+### Known limitations
+
+- 计划出口条件中的「10 万要素耗时记录」**未满足**：当前可用课程数据仅 4–9 个要素，没有 10 万要素数据集，因此只有小数据量真实耗时，扫描上限与截断逻辑通过 `max_features=1` 实机验证。
+- `select_by_location` 逐要素调用 `SelectFeatures`，大Selecting 图层耗时线性增长；未做批量几何合并优化。
+- `set_definition_query` 只作用于支持 `IFeatureLayerDefinition` 的矢量图层；写入前校验依赖 `FeatureCount`，个别环境下无效 SQL 返回的 HRESULT 与 SQL 语法无关（如 0x80040207），报错文案可能不指向具体语法错误。
+- 范围密度在坐标系未定义或为地理坐标系时只能相对比较，不能解释为单位面积要素数。
+- 未执行 30 分钟长稳测试。
+
 ## [0.14.14] - 2026-12-10
 
 ### Added

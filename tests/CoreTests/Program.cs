@@ -74,6 +74,7 @@ namespace CoreTests
                 TestToolExecutionMonitor();
                 TestToolCatalogCache();
                 TestAnalysisToolSupport();
+                TestSpatialAnalysisSupport();
                 TestRunStatus();
                 TestChatMessageQueue();
                 TestCommandSuggestionLayout();
@@ -1904,7 +1905,7 @@ namespace CoreTests
         {
             List<Dictionary<string, object>> first = ToolCatalog.CreateOpenAiTools();
             List<Dictionary<string, object>> second = ToolCatalog.CreateOpenAiTools();
-            Assert(first.Count == 44, "工具 schema 数量应为 44");
+            Assert(first.Count == 48, "工具 schema 数量应为 48");
             bool hasStyleInspector = false;
             bool hasStyleApplier = false;
             bool hasStyleReader = false;
@@ -2179,6 +2180,109 @@ namespace CoreTests
             {
                 try { Directory.Delete(directory, true); } catch { }
             }
+        }
+
+        private static void TestSpatialAnalysisSupport()
+        {
+            // Spatial relation and selection method names must be normalized and
+            // anything else must fail loudly instead of defaulting silently.
+            Assert(SpatialAnalysisSupport.NormalizeRelation("") == "intersects",
+                "空空间关系应默认为 intersects");
+            Assert(SpatialAnalysisSupport.NormalizeRelation(" WITHIN ") == "within",
+                "空间关系应忽略大小写与空白");
+            Assert(SpatialAnalysisSupport.NormalizeRelation("contains") == "contains",
+                "contains 必须被识别");
+            Assert(SpatialAnalysisSupport.NormalizeRelation("touches") == "touches",
+                "touches 必须被识别");
+            ExpectFailure(delegate { SpatialAnalysisSupport.NormalizeRelation("crosses"); },
+                "未知空间关系必须拒绝");
+            Assert(SpatialAnalysisSupport.NormalizeSelectionMethod("") == "new",
+                "空选择方式应默认为 new");
+            Assert(SpatialAnalysisSupport.NormalizeSelectionMethod("ADD") == "add",
+                "选择方式应忽略大小写");
+            ExpectFailure(delegate { SpatialAnalysisSupport.NormalizeSelectionMethod("xor"); },
+                "未知选择方式必须拒绝");
+
+            // Scan limit must stay bounded and positive.
+            Assert(SpatialAnalysisSupport.ResolveScanLimit(null) ==
+                SpatialAnalysisSupport.DefaultScanLimit, "缺省扫描上限应为默认值");
+            Assert(SpatialAnalysisSupport.ResolveScanLimit(500) == 500, "显式扫描上限必须生效");
+            ExpectFailure(delegate { SpatialAnalysisSupport.ResolveScanLimit(0L); },
+                "非正扫描上限必须拒绝");
+            ExpectFailure(delegate { SpatialAnalysisSupport.ResolveScanLimit(
+                SpatialAnalysisSupport.MaximumScanLimit + 1); },
+                "超过上限的扫描数必须拒绝");
+
+            // Only real numeric ArcObjects field types may be aggregated.
+            Assert(SpatialAnalysisSupport.IsNumericFieldType("esriFieldTypeDouble"),
+                "Double 字段应可统计");
+            Assert(SpatialAnalysisSupport.IsNumericFieldType("esriFieldTypeSmallInteger"),
+                "SmallInteger 字段应可统计");
+            Assert(!SpatialAnalysisSupport.IsNumericFieldType("esriFieldTypeString"),
+                "字符串字段不得统计");
+            Assert(!SpatialAnalysisSupport.IsNumericFieldType("esriFieldTypeDate"),
+                "日期字段不得统计");
+            Assert(!SpatialAnalysisSupport.IsNumericFieldType(""),
+                "未知字段类型不得统计");
+
+            // Bounded statistics: values, nulls, truncation and NaN handling.
+            FieldStatisticsAccumulator accumulator = new FieldStatisticsAccumulator(3);
+            Assert(accumulator.Add(1.0) && accumulator.Add(2.0) && accumulator.Add(3.0),
+                "上限内的数值必须全部接受");
+            Assert(!accumulator.Add(4.0), "超过上限的数值必须被拒绝并标记截断");
+            Dictionary<string, object> stats = accumulator.ToDictionary();
+            Assert(Convert.ToInt64(stats["scanned"]) == 3, "扫描数必须如实记录");
+            Assert(Convert.ToInt64(stats["value_count"]) == 3, "有效值数必须如实记录");
+            Assert(Convert.ToBoolean(stats["truncated"]), "截断必须如实标记");
+            Assert(Convert.ToDouble(stats["min"]) == 1.0 && Convert.ToDouble(stats["max"]) == 3.0,
+                "最小最大值必须正确");
+            Assert(Convert.ToDouble(stats["sum"]) == 6.0, "总和必须正确");
+            Assert(Math.Abs(Convert.ToDouble(stats["mean"]) - 2.0) < 0.000001, "均值必须正确");
+            Assert(Math.Abs(Convert.ToDouble(stats["standard_deviation"]) -
+                Math.Sqrt(2.0 / 3.0)) < 0.000001, "标准差必须按总体公式计算");
+
+            FieldStatisticsAccumulator withNulls = new FieldStatisticsAccumulator(10);
+            withNulls.AddNull();
+            withNulls.Add(5.0);
+            withNulls.AddNull();
+            Dictionary<string, object> nullStats = withNulls.ToDictionary();
+            Assert(Convert.ToInt64(nullStats["null_count"]) == 2, "空值数必须如实记录");
+            Assert(Convert.ToInt64(nullStats["value_count"]) == 1, "空值不得计入有效值");
+            Assert(!Convert.ToBoolean(nullStats["truncated"]), "未超限不得标记截断");
+
+            FieldStatisticsAccumulator empty = new FieldStatisticsAccumulator(10);
+            Dictionary<string, object> emptyStats = empty.ToDictionary();
+            Assert(!emptyStats.ContainsKey("min"), "空统计不得伪造最小值");
+            ExpectFailure(delegate { new FieldStatisticsAccumulator(0); },
+                "非正扫描上限必须拒绝");
+            ExpectFailure(delegate { new FieldStatisticsAccumulator(5).Add(Double.NaN); },
+                "NaN 必须拒绝而不是计入统计");
+
+            // Extent area and density must reject degenerate input.
+            Assert(Math.Abs(SpatialAnalysisSupport.EnvelopeArea(0, 0, 2, 3) - 6.0) < 0.000001,
+                "范围面积必须为宽乘高");
+            Assert(Math.Abs(SpatialAnalysisSupport.Density(12, 6.0) - 2.0) < 0.000001,
+                "密度必须为数量除以面积");
+            ExpectFailure(delegate { SpatialAnalysisSupport.EnvelopeArea(2, 0, 0, 3); },
+                "xmax 小于 xmin 必须拒绝");
+            ExpectFailure(delegate { SpatialAnalysisSupport.EnvelopeArea(0, 3, 2, 0); },
+                "ymax 小于 ymin 必须拒绝");
+            ExpectFailure(delegate { SpatialAnalysisSupport.Density(1, 0); },
+                "面积为零必须拒绝");
+
+            // The four new tools must be present in the catalog.
+            List<Dictionary<string, object>> tools = ToolCatalog.CreateOpenAiTools();
+            HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (Dictionary<string, object> tool in tools)
+            {
+                Dictionary<string, object> function = (Dictionary<string, object>)tool["function"];
+                names.Add(Convert.ToString(function["name"]));
+            }
+            Assert(names.Contains("select_by_location"), "工具目录应包含 select_by_location");
+            Assert(names.Contains("get_layer_statistics"), "工具目录应包含 get_layer_statistics");
+            Assert(names.Contains("set_definition_query"), "工具目录应包含 set_definition_query");
+            Assert(names.Contains("get_layer_extent_features"), "工具目录应包含 get_layer_extent_features");
+            Pass();
         }
 
         private static void TestCommandSuggestionLayout()

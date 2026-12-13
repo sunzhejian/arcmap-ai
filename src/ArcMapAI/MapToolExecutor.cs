@@ -118,6 +118,10 @@ namespace ArcMapAI
                 case "set_layer_labels": return SetLayerLabels(document, args);
                 case "compose_map_layout": return ComposeMapLayout(document, args);
                 case "select_features": return SelectFeatures(document, args);
+                case "select_by_location": return SelectByLocation(document, args);
+                case "get_layer_statistics": return GetLayerStatistics(document, args);
+                case "set_definition_query": return SetDefinitionQuery(document, args);
+                case "get_layer_extent_features": return GetLayerExtentFeatures(document, args);
                 case "clear_selection": return ClearSelection(document, JsonUtil.String(args, "layer", ""));
                 case "buffer_features": return BufferFeatures(document, args);
                 case "clip_features": return ClipFeatures(document, args);
