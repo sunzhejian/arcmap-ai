@@ -74,6 +74,7 @@ namespace CoreTests
                 TestToolExecutionMonitor();
                 TestToolCatalogCache();
                 TestAnalysisToolSupport();
+                TestAnalysisOutputGuards();
                 TestSpatialAnalysisSupport();
                 TestRunStatus();
                 TestChatMessageQueue();
@@ -1905,7 +1906,7 @@ namespace CoreTests
         {
             List<Dictionary<string, object>> first = ToolCatalog.CreateOpenAiTools();
             List<Dictionary<string, object>> second = ToolCatalog.CreateOpenAiTools();
-            Assert(first.Count == 48, "工具 schema 数量应为 48");
+            Assert(first.Count == 49, "工具 schema 数量应为 49");
             bool hasStyleInspector = false;
             bool hasStyleApplier = false;
             bool hasStyleReader = false;
@@ -2174,6 +2175,96 @@ namespace CoreTests
                     "NaN 距离必须拒绝");
                 ExpectFailure(delegate { AnalysisToolSupport.ResolveBuffer(Double.PositiveInfinity, "meters", AnalysisSpatialReferenceKind.Projected); },
                     "无限距离必须拒绝");
+                Pass();
+            }
+            finally
+            {
+                try { Directory.Delete(directory, true); } catch { }
+            }
+        }
+
+        private static void TestAnalysisOutputGuards()
+        {
+            string directory = Path.Combine(Path.GetTempPath(),
+                "ArcMapAI-guards-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                string outputPath = Path.Combine(directory, "输出 结果.shp");
+                // Chinese and spaces in the path must be accepted.
+                string validated = AnalysisToolSupport.ValidateOutputPath(outputPath);
+                Assert(validated == Path.GetFullPath(outputPath),
+                    "中文与空格路径必须被接受并规范化为绝对路径");
+
+                List<string> empty = AnalysisToolSupport.SnapshotOutputFiles(outputPath);
+                Assert(empty.Count == 0, "执行前不应存在同基础名文件");
+
+                // A directory that already occupies the output path must be
+                // rejected before Geoprocessor runs.
+                string directoryAsOutput = Path.Combine(directory, "已存在目录.shp");
+                Directory.CreateDirectory(directoryAsOutput);
+                ExpectFailure(delegate { AnalysisToolSupport.ValidateOutputPath(directoryAsOutput); },
+                    "output_path 指向已存在目录时必须拒绝");
+
+                File.WriteAllText(Path.Combine(directory, "输出 结果.shp"), "partial");
+                File.WriteAllText(Path.Combine(directory, "输出 结果.dbf"), "partial");
+                File.WriteAllText(Path.Combine(directory, "输出 结果.shx"), "partial");
+                File.WriteAllText(Path.Combine(directory, "其他.shp"), "unrelated");
+
+                List<string> created = AnalysisToolSupport.PlanCleanup(outputPath, empty);
+                Assert(created.Count == 3, "本次产生的 3 个 sidecar 必须被识别为待清理");
+                foreach (string file in created)
+                    Assert(!file.EndsWith("其他.shp", StringComparison.Ordinal),
+                        "无关文件绝不能进入清理清单");
+
+                List<string> removed = AnalysisToolSupport.CleanupCreatedOutputFiles(outputPath, empty);
+                Assert(removed.Count == 3, "本次产生的文件必须被清理");
+                Assert(AnalysisToolSupport.SnapshotOutputFiles(outputPath).Count == 0,
+                    "清理后不应残留同基础名文件");
+                Assert(File.Exists(Path.Combine(directory, "其他.shp")),
+                    "无关文件必须保留");
+
+                // A pre-existing file must never be deleted by cleanup.
+                string protectedPath = Path.Combine(directory, "受保护.shp");
+                File.WriteAllText(protectedPath, "keep");
+                List<string> before = AnalysisToolSupport.SnapshotOutputFiles(protectedPath);
+                List<string> nothing = AnalysisToolSupport.CleanupCreatedOutputFiles(protectedPath, before);
+                Assert(nothing.Count == 0 && File.Exists(protectedPath),
+                    "执行前已存在的文件绝不能被清理");
+
+                // Failure classification must be explicit, never a silent guess.
+                Assert(AnalysisToolSupport.ClassifyGeoProcessorFailure("").Length == 0,
+                    "空消息不得伪造分类");
+                Assert(AnalysisToolSupport.ClassifyGeoProcessorFailure("ERROR 000824: The tool is not licensed")
+                    .Contains("许可"), "许可不足必须被明确分类");
+                Assert(AnalysisToolSupport.ClassifyGeoProcessorFailure("Access denied")
+                    .Contains("不可写"), "目录不可写必须被明确分类");
+                Assert(AnalysisToolSupport.ClassifyGeoProcessorFailure("磁盘已满")
+                    .Contains("空间不足"), "磁盘空间不足必须被明确分类");
+                Assert(AnalysisToolSupport.ClassifyGeoProcessorFailure("some unrelated failure").Length == 0,
+                    "未知失败不得伪造分类");
+
+                // The new tool and dry-run switches must exist in the catalog.
+                List<Dictionary<string, object>> tools = ToolCatalog.CreateOpenAiTools();
+                bool hasIntersect = false;
+                bool bufferHasDryRun = false;
+                foreach (Dictionary<string, object> tool in tools)
+                {
+                    Dictionary<string, object> function = (Dictionary<string, object>)tool["function"];
+                    string name = Convert.ToString(function["name"]);
+                    if (name == "intersect_layers")
+                        hasIntersect = true;
+                    if (name == "buffer_features")
+                    {
+                        Dictionary<string, object> parameters =
+                            (Dictionary<string, object>)function["parameters"];
+                        Dictionary<string, object> properties =
+                            (Dictionary<string, object>)parameters["properties"];
+                        bufferHasDryRun = properties.ContainsKey("dry_run");
+                    }
+                }
+                Assert(hasIntersect, "工具目录应包含 intersect_layers");
+                Assert(bufferHasDryRun, "buffer_features 应暴露 dry_run 预检参数");
                 Pass();
             }
             finally

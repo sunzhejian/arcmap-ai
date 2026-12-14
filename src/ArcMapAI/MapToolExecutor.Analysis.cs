@@ -27,20 +27,41 @@ namespace ArcMapAI
             AnalysisBufferResolution resolution = AnalysisToolSupport.ResolveBuffer(
                 distance, JsonUtil.String(args, "unit", "map-units"), spatialReferenceKind);
 
-            string messages = RunAnalysisGeoProcessor("Buffer_analysis", outputPath, new object[]
+            if (JsonUtil.Bool(args, "dry_run", false))
+                return BuildAnalysisPrecheck("buffer_features", outputPath,
+                    new List<Dictionary<string, object>> { DescribeAnalysisInput(input, inputCount) },
+                    new Dictionary<string, object>
+                    {
+                        { "distance", resolution.DistanceText },
+                        { "unit", JsonUtil.String(args, "unit", "map-units") },
+                        { "method", resolution.Method },
+                        { "end_type", "ROUND" },
+                        { "dissolve", "NONE" }
+                    },
+                    SingleWarning(resolution.Warning));
+
+            List<string> before = AnalysisToolSupport.SnapshotOutputFiles(outputPath);
+            try
             {
-                input.FeatureClass, outputPath, resolution.DistanceText,
-                "FULL", "ROUND", "NONE", "", resolution.Method
-            });
-            ShapefileInspection inspection = InspectShapefile(outputPath);
-            if (inspection.ShapeType != esriGeometryType.esriGeometryPolygon)
-                throw new InvalidOperationException("Buffer 输出不是面要素: " + outputPath);
-            if (inspection.FeatureCount != inputCount)
-                throw new InvalidOperationException("Buffer 使用 NONE 融合时输出要素数必须等于输入；输入 " +
-                    inputCount.ToString(CultureInfo.InvariantCulture) + "，输出 " +
-                    inspection.FeatureCount.ToString(CultureInfo.InvariantCulture) + "。");
-            return CompleteAnalysisResult(document, "buffer_features", input.Name, inputCount,
-                outputPath, inspection, messages, SingleWarning(resolution.Warning));
+                string messages = RunAnalysisGeoProcessor("Buffer_analysis", outputPath, new object[]
+                {
+                    input.FeatureClass, outputPath, resolution.DistanceText,
+                    "FULL", "ROUND", "NONE", "", resolution.Method
+                });
+                ShapefileInspection inspection = InspectShapefile(outputPath);
+                if (inspection.ShapeType != esriGeometryType.esriGeometryPolygon)
+                    throw new InvalidOperationException("Buffer 输出不是面要素: " + outputPath);
+                if (inspection.FeatureCount != inputCount)
+                    throw new InvalidOperationException("Buffer 使用 NONE 融合时输出要素数必须等于输入；输入 " +
+                        inputCount.ToString(CultureInfo.InvariantCulture) + "，输出 " +
+                        inspection.FeatureCount.ToString(CultureInfo.InvariantCulture) + "。");
+                return CompleteAnalysisResult(document, "buffer_features", input.Name, inputCount,
+                    outputPath, inspection, messages, SingleWarning(resolution.Warning));
+            }
+            catch (Exception ex)
+            {
+                throw FailAnalysis(outputPath, before, ex);
+            }
         }
 
         private static object ClipFeatures(IMxDocument document, IDictionary<string, object> args)
@@ -54,17 +75,35 @@ namespace ArcMapAI
             string outputPath = AnalysisToolSupport.ValidateOutputPath(Required(args, "output_path"));
             List<string> warnings = ValidateAnalysisSpatialReferences(input.FeatureClass, clip.FeatureClass);
 
-            string messages = RunAnalysisGeoProcessor("Clip_analysis", outputPath, new object[]
+            if (JsonUtil.Bool(args, "dry_run", false))
+                return BuildAnalysisPrecheck("clip_features", outputPath,
+                    new List<Dictionary<string, object>>
+                    {
+                        DescribeAnalysisInput(input, inputCount),
+                        DescribeAnalysisInput(clip, clip.FeatureClass.FeatureCount(null))
+                    },
+                    new Dictionary<string, object> { { "clip_type", "INSIDE" } },
+                    warnings);
+
+            List<string> before = AnalysisToolSupport.SnapshotOutputFiles(outputPath);
+            try
             {
-                input.FeatureClass, clip.FeatureClass, outputPath
-            });
-            ShapefileInspection inspection = InspectShapefile(outputPath);
-            if (inspection.ShapeType != input.FeatureClass.ShapeType)
-                throw new InvalidOperationException("Clip 输出几何类型与输入不一致: " + outputPath);
-            if (inspection.FeatureCount > inputCount)
-                throw new InvalidOperationException("Clip 输出要素数不能大于输入要素数: " + outputPath);
-            return CompleteAnalysisResult(document, "clip_features", input.Name, inputCount,
-                outputPath, inspection, messages, warnings);
+                string messages = RunAnalysisGeoProcessor("Clip_analysis", outputPath, new object[]
+                {
+                    input.FeatureClass, clip.FeatureClass, outputPath
+                });
+                ShapefileInspection inspection = InspectShapefile(outputPath);
+                if (inspection.ShapeType != input.FeatureClass.ShapeType)
+                    throw new InvalidOperationException("Clip 输出几何类型与输入不一致: " + outputPath);
+                if (inspection.FeatureCount > inputCount)
+                    throw new InvalidOperationException("Clip 输出要素数不能大于输入要素数: " + outputPath);
+                return CompleteAnalysisResult(document, "clip_features", input.Name, inputCount,
+                    outputPath, inspection, messages, warnings);
+            }
+            catch (Exception ex)
+            {
+                throw FailAnalysis(outputPath, before, ex);
+            }
         }
 
         private static object SpatialJoinFeatures(IMxDocument document, IDictionary<string, object> args)
@@ -78,18 +117,186 @@ namespace ArcMapAI
             string outputPath = AnalysisToolSupport.ValidateOutputPath(Required(args, "output_path"));
             List<string> warnings = ValidateAnalysisSpatialReferences(target.FeatureClass, join.FeatureClass);
 
-            string messages = RunAnalysisGeoProcessor("SpatialJoin_analysis", outputPath, new object[]
+            if (JsonUtil.Bool(args, "dry_run", false))
+                return BuildAnalysisPrecheck("spatial_join_features", outputPath,
+                    new List<Dictionary<string, object>>
+                    {
+                        DescribeAnalysisInput(target, targetCount),
+                        DescribeAnalysisInput(join, join.FeatureClass.FeatureCount(null))
+                    },
+                    new Dictionary<string, object>
+                    {
+                        { "join_operation", "JOIN_ONE_TO_ONE" },
+                        { "join_type", "KEEP_ALL" },
+                        { "match_option", "INTERSECT" }
+                    },
+                    warnings);
+
+            List<string> before = AnalysisToolSupport.SnapshotOutputFiles(outputPath);
+            try
             {
-                target.FeatureClass, join.FeatureClass, outputPath,
-                "JOIN_ONE_TO_ONE", "KEEP_ALL", "", "INTERSECT"
-            });
-            ShapefileInspection inspection = InspectShapefile(outputPath);
-            if (inspection.FeatureCount != targetCount)
-                throw new InvalidOperationException("Spatial Join 使用 JOIN_ONE_TO_ONE/KEEP_ALL 时输出要素数必须等于目标要素数: " + outputPath);
-            if (!inspection.HasNumericField("Join_Count") || !inspection.HasNumericField("TARGET_FID"))
-                throw new InvalidOperationException("Spatial Join 输出缺少数值 Join_Count 或 TARGET_FID 字段: " + outputPath);
-            return CompleteAnalysisResult(document, "spatial_join_features", target.Name, targetCount,
-                outputPath, inspection, messages, warnings);
+                string messages = RunAnalysisGeoProcessor("SpatialJoin_analysis", outputPath, new object[]
+                {
+                    target.FeatureClass, join.FeatureClass, outputPath,
+                    "JOIN_ONE_TO_ONE", "KEEP_ALL", "", "INTERSECT"
+                });
+                ShapefileInspection inspection = InspectShapefile(outputPath);
+                if (inspection.FeatureCount != targetCount)
+                    throw new InvalidOperationException("Spatial Join 使用 JOIN_ONE_TO_ONE/KEEP_ALL 时输出要素数必须等于目标要素数: " + outputPath);
+                if (!inspection.HasNumericField("Join_Count") || !inspection.HasNumericField("TARGET_FID"))
+                    throw new InvalidOperationException("Spatial Join 输出缺少数值 Join_Count 或 TARGET_FID 字段: " + outputPath);
+                return CompleteAnalysisResult(document, "spatial_join_features", target.Name, targetCount,
+                    outputPath, inspection, messages, warnings);
+            }
+            catch (Exception ex)
+            {
+                throw FailAnalysis(outputPath, before, ex);
+            }
+        }
+
+        private static object IntersectLayers(IMxDocument document, IDictionary<string, object> args)
+        {
+            List<object> rawLayers = JsonUtil.List(args, "input_layers");
+            if (rawLayers.Count < 2)
+                throw new ArgumentException("input_layers 至少需要 2 个矢量图层。");
+            if (rawLayers.Count > 8)
+                throw new ArgumentException("input_layers 最多支持 8 个图层。");
+
+            List<IFeatureLayer> layers = new List<IFeatureLayer>();
+            List<Dictionary<string, object>> described = new List<Dictionary<string, object>>();
+            List<string> warnings = new List<string>();
+            for (int index = 0; index < rawLayers.Count; index++)
+            {
+                string id = Convert.ToString(rawLayers[index], CultureInfo.InvariantCulture);
+                IFeatureLayer layer = RequireAnalysisLayer(document, id);
+                int count = RequireNonEmpty(layer);
+                layers.Add(layer);
+                described.Add(DescribeAnalysisInput(layer, count));
+                if (index > 0)
+                {
+                    foreach (string warning in ValidateAnalysisSpatialReferences(
+                        layers[0].FeatureClass, layer.FeatureClass))
+                        warnings.Add(warning);
+                }
+            }
+
+            string joinAttributes = (JsonUtil.String(args, "join_attributes", "ALL") ?? "ALL")
+                .Trim().ToUpperInvariant();
+            if (joinAttributes != "ALL" && joinAttributes != "NO_FID" && joinAttributes != "ONLY_FID")
+                throw new ArgumentException("join_attributes 仅支持 ALL、NO_FID、ONLY_FID。");
+
+            string outputPath = AnalysisToolSupport.ValidateOutputPath(Required(args, "output_path"));
+
+            if (JsonUtil.Bool(args, "dry_run", false))
+                return BuildAnalysisPrecheck("intersect_layers", outputPath, described,
+                    new Dictionary<string, object>
+                    {
+                        { "join_attributes", joinAttributes },
+                        { "output_type", "INPUT" }
+                    },
+                    warnings);
+
+            List<string> before = AnalysisToolSupport.SnapshotOutputFiles(outputPath);
+            try
+            {
+                string inFeatures = "";
+                for (int index = 0; index < layers.Count; index++)
+                {
+                    string path = ResolveFeatureClassPath(layers[index].FeatureClass, layers[index].Name);
+                    if (index > 0)
+                        inFeatures += ";";
+                    inFeatures += path;
+                }
+
+                string messages = RunAnalysisGeoProcessor("Intersect_analysis", outputPath, new object[]
+                {
+                    inFeatures, outputPath, joinAttributes, "", "INPUT"
+                });
+                ShapefileInspection inspection = InspectShapefile(outputPath);
+                return CompleteAnalysisResult(document, "intersect_layers", layers[0].Name,
+                    layers[0].FeatureClass.FeatureCount(null), outputPath, inspection, messages, warnings);
+            }
+            catch (Exception ex)
+            {
+                throw FailAnalysis(outputPath, before, ex);
+            }
+        }
+
+        // Intersect_analysis needs catalog paths, not COM objects. IDataset's
+        // workspace + name is the reliable source; FullName.NameString can be
+        // empty for shapefile workspaces.
+        private static string ResolveFeatureClassPath(IFeatureClass featureClass, string layerName)
+        {
+            IDataset dataset = featureClass as IDataset;
+            if (dataset == null)
+                throw new InvalidOperationException("无法解析输入要素类路径: " + layerName);
+            string workspace = "";
+            string name = "";
+            try { workspace = dataset.Workspace == null ? "" : (dataset.Workspace.PathName ?? ""); }
+            catch { }
+            try { name = dataset.Name ?? ""; }
+            catch { }
+            if (workspace.Length > 0 && name.Length > 0)
+            {
+                string combined = Path.Combine(workspace, name);
+                if (File.Exists(combined))
+                    return combined;
+                if (File.Exists(combined + ".shp"))
+                    return combined + ".shp";
+                return combined;
+            }
+            try
+            {
+                IName full = (IName)dataset.FullName;
+                if (full != null && !String.IsNullOrEmpty(full.NameString))
+                    return full.NameString;
+            }
+            catch { }
+            throw new InvalidOperationException("无法解析输入要素类路径: " + layerName);
+        }
+
+        private static Dictionary<string, object> DescribeAnalysisInput(IFeatureLayer layer, int count)        {
+            return new Dictionary<string, object>
+            {
+                { "layer", layer.Name },
+                { "feature_count", count },
+                { "geometry_type", layer.FeatureClass.ShapeType.ToString() },
+                { "spatial_reference_kind", GetSpatialReferenceKind(layer.FeatureClass).ToString() }
+            };
+        }
+
+        // Pre-execution summary: inputs, output, coordinate systems and
+        // parameters, returned without touching the file system.
+        private static Dictionary<string, object> BuildAnalysisPrecheck(string tool, string outputPath,
+            List<Dictionary<string, object>> inputs, Dictionary<string, object> parameters,
+            List<string> warnings)
+        {
+            return new Dictionary<string, object>
+            {
+                { "tool", tool },
+                { "dry_run", true },
+                { "executed", false },
+                { "inputs", inputs },
+                { "output_path", outputPath },
+                { "output_must_not_exist", true },
+                { "parameters", parameters },
+                { "warnings", warnings.ToArray() },
+                { "source_data_modified", false },
+                { "mxd_saved", false },
+                { "note", "预检只核对输入、输出路径、坐标系与参数，未执行 Geoprocessor，未创建任何输出文件。" }
+            };
+        }
+
+        // Phase D requires that a failed run leaves no usable half-finished
+        // artifact. Only files created by this run are removed; anything that
+        // existed before is never touched.
+        private static Exception FailAnalysis(string outputPath, IList<string> before, Exception cause)
+        {
+            List<string> removed = AnalysisToolSupport.CleanupCreatedOutputFiles(outputPath, before);
+            string suffix = removed.Count > 0
+                ? "；已清理本次产生的半成品: " + String.Join(", ", removed.ToArray())
+                : "；本次未留下任何输出文件。";
+            return new InvalidOperationException(cause.Message + suffix, cause);
         }
 
         private static IFeatureLayer RequireAnalysisLayer(IMxDocument document, string id)
@@ -207,10 +414,10 @@ namespace ArcMapAI
             {
                 if (String.IsNullOrWhiteSpace(messages))
                     messages = SafeGeoProcessorMessages(processor);
-                bool partialOutput = Directory.Exists(Path.GetDirectoryName(outputPath)) &&
-                    Directory.GetFiles(Path.GetDirectoryName(outputPath), Path.GetFileNameWithoutExtension(outputPath) + ".*").Length > 0;
-                throw new InvalidOperationException(toolName + " 执行失败: " + ex.Message + "。GP 消息: " + messages +
-                    (partialOutput ? "。已留下部分或完整输出，未静默删除或覆盖: " : "。输出路径: ") + outputPath, ex);
+                string classification = AnalysisToolSupport.ClassifyGeoProcessorFailure(messages);
+                throw new InvalidOperationException(toolName + " 执行失败: " + ex.Message +
+                    (classification.Length == 0 ? "" : "。分类: " + classification) +
+                    "。GP 消息: " + messages + "。输出路径: " + outputPath, ex);
             }
             finally
             {

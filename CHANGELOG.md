@@ -2,6 +2,43 @@
 
 本项目的所有重要变更记录在此。版本号遵循语义化版本，Git 标签使用 `v` 前缀。
 
+## [0.16.0] - 2026-12-14
+
+### Added
+
+- 新增 `intersect_layers`：对 2-8 个完整底层矢量要素类执行固定 `Intersect_analysis`（`join_attributes` 默认 `ALL`，`output_type` 固定 `INPUT`），不受选择集与定义查询影响；输入空间参考不一致时拒绝执行，均未知时警告后执行；输出可能合法包含零要素。输出必须是不存在任何同名 sidecar 的绝对 `.shp`，成功后独立回读并自动加载。
+- 四个分析工具（`buffer_features` / `clip_features` / `spatial_join_features` / `intersect_layers`）新增 `dry_run`：为 `true` 时只返回执行前预检（`inputs` / `output_path` / `output_must_not_exist` / `parameters` / `warnings` / `executed=false`），不执行 Geoprocessor、不创建任何文件。
+- 新增失败清理：`AnalysisToolSupport.SnapshotOutputFiles` / `PlanCleanup` / `CleanupCreatedOutputFiles` 只删除**本次运行产生**的同基础名文件，执行前已存在的文件与无关文件绝不触碰；`FailAnalysis` 在异常路径统一清理并把清理结果写进错误文案。
+- 新增失败分类 `AnalysisToolSupport.ClassifyGeoProcessorFailure`：许可不足、输出目录不可写、磁盘空间不足给出明确分类文案；未知失败不伪造分类，GP 原始消息照常返回。
+- 新增输出路径护栏：`output_path` 指向已存在的目录时在执行前拒绝。
+- 新增实机核验脚本 `mcp/verify_analysis_guards.py`。
+
+### Changed
+
+- 分析工具失败时的行为由「保留部分或完整输出、不静默删除」改为「清理本次产生的半成品并在错误中列出被清理文件」；这是 Phase D 出口条件的明确要求。
+- `RunAnalysisGeoProcessor` 失败文案加入分类结果，不再只堆叠 GP 消息。
+- `intersect_layers` 的输入路径解析改用 `IDataset.Workspace.PathName` + `IDataset.Name`（`FullName.NameString` 在 shapefile 工作空间下可能为空，实机曾导致「无法解析输入要素类路径」）。
+- MCP 工具数由 48 增至 49。
+
+### Verification
+
+- 核心断言 821 项通过（v0.15.0 为 803 项），新增 18 项：中文与空格输出路径、执行前快照、清理清单只含本次文件、无关文件保留、已存在文件不被清理、许可/只读/磁盘不足分类、未知失败不分类、输出路径指向目录拒绝、`intersect_layers` 与 `dry_run` 在目录中的存在性。
+- 实机（`plugin_version=0.16.0`，文档 `E:\arcgis\gis课\Chp5\Ex1\shanghai.mxd`）：
+  - `dry_run`：`intersect_layers` 与 `buffer_features` 均返回 `executed=false` 与完整预检字段，工作目录文件清单前后完全一致（未创建任何文件）。
+  - `intersect_layers` 实跑：输出存在并回读 `feature_count=3`、`esriGeometryPolygon`、18 个字段、`auto_loaded=true`；产生 `.shp/.shx/.dbf/.cpg/.sbn/.sbx/.shp.xml` 及 ArcMap 加载后的 `.sr.lock`。
+  - 失败清理：用 240 字符基础名触发 Geoprocessor 真实失败（路径过长），运行后同基础名残留文件数为 **0**。
+  - 执行前拒绝：已存在同基础名文件时报「禁止覆盖 Shapefile 或其同名 sidecar」且该文件内容保持不变；`output_path` 指向已存在目录时报「output_path 指向一个已存在的目录」。
+  - 源数据 SHA256 与修改时间前后一致，`current_document_saved=false`；ArcMap 关闭时点「否」。
+  - 真实耗时：`intersect_layers` 预检 15.9 ms、实跑 1181.7 ms；`buffer_features` 预检 29.6 ms；拒绝路径 23.8–45.0 ms。
+- 核验脚本首版曾出现假通过（两条拒绝因 `clip_layer` 选错图层而提前报错），已改为断言错误文本必须包含目标关键字，状态 `wrong-error` 计入失败后重跑通过。
+
+### Known limitations
+
+- 成功运行后输出会被自动加载进当前地图，ArcMap 会持有 `.sr.lock` 锁文件；失败清理只覆盖本次运行产生的文件，不会触碰已加载输出的锁。
+- 中途写入后失败的清理在实机只验证了「路径过长导致 GP 失败」这一种真实失败；其他中途失败（如磁盘写满）由纯逻辑测试覆盖，未在实机复现。
+- `intersect_layers` 的输入路径依赖工作空间路径与要素类名组合；非 shapefile 工作空间（如文件 GDB）虽按相同规则拼接，但未在本轮实机覆盖。
+- 未执行 30 分钟长稳测试。
+
 ## [0.15.0] - 2026-12-13
 
 ### Added

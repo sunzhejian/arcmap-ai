@@ -34,6 +34,9 @@ namespace ArcMapAI
             string fullPath = Path.GetFullPath(path);
             if (!String.Equals(Path.GetExtension(fullPath), ".shp", StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("分析输出只支持 .shp: " + fullPath);
+            if (Directory.Exists(fullPath))
+                throw new InvalidOperationException(
+                    "output_path 指向一个已存在的目录，不能作为 Shapefile 输出: " + fullPath);
             string parent = Path.GetDirectoryName(fullPath);
             if (String.IsNullOrWhiteSpace(parent) || !Directory.Exists(parent))
                 throw new DirectoryNotFoundException("输出父目录必须已经存在: " + parent);
@@ -105,6 +108,81 @@ namespace ArcMapAI
         private static string FormatNumber(double value)
         {
             return value.ToString("G15", CultureInfo.InvariantCulture);
+        }
+
+        // Files that already share the output base name. ValidateOutputPath
+        // rejects any pre-existing conflict, so every file that appears after
+        // this snapshot belongs to the current run and may be cleaned up.
+        public static List<string> SnapshotOutputFiles(string outputPath)
+        {
+            List<string> files = new List<string>();
+            if (String.IsNullOrWhiteSpace(outputPath))
+                return files;
+            string parent = Path.GetDirectoryName(outputPath);
+            string baseName = Path.GetFileNameWithoutExtension(outputPath);
+            if (String.IsNullOrEmpty(parent) || String.IsNullOrEmpty(baseName) ||
+                !Directory.Exists(parent))
+                return files;
+            string prefix = baseName + ".";
+            foreach (string candidate in Directory.GetFiles(parent))
+            {
+                if (Path.GetFileName(candidate).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    files.Add(candidate);
+            }
+            return files;
+        }
+
+        // Pure decision: which current files were created by this run.
+        public static List<string> PlanCleanup(string outputPath, IList<string> before)
+        {
+            List<string> created = new List<string>();
+            HashSet<string> existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (before != null)
+            {
+                foreach (string file in before)
+                    existing.Add(file);
+            }
+            foreach (string candidate in SnapshotOutputFiles(outputPath))
+            {
+                if (!existing.Contains(candidate))
+                    created.Add(candidate);
+            }
+            return created;
+        }
+
+        public static List<string> CleanupCreatedOutputFiles(string outputPath, IList<string> before)
+        {
+            List<string> removed = new List<string>();
+            foreach (string file in PlanCleanup(outputPath, before))
+            {
+                try
+                {
+                    File.Delete(file);
+                    removed.Add(file);
+                }
+                catch { }
+            }
+            return removed;
+        }
+
+        // GeoProcessor failures are classified so the caller gets an explicit
+        // reason instead of a raw message dump. Returns "" when no known class
+        // matches; the raw GP messages are still reported by the executor.
+        public static string ClassifyGeoProcessorFailure(string messages)
+        {
+            string text = (messages ?? "").ToLowerInvariant();
+            if (text.Length == 0)
+                return "";
+            if (text.Contains("license") || text.Contains("许可") || text.Contains("not licensed"))
+                return "扩展许可不足（可能需要 Spatial Analyst / 3D Analyst），未产生可用输出。";
+            if (text.Contains("read-only") || text.Contains("read only") || text.Contains("只读") ||
+                text.Contains("access denied") || text.Contains("拒绝访问") ||
+                text.Contains("permission"))
+                return "输出目录不可写（只读或权限不足），未产生可用输出。";
+            if (text.Contains("disk full") || text.Contains("磁盘已满") ||
+                text.Contains("not enough space") || text.Contains("空间不足"))
+                return "磁盘空间不足，未产生可用输出。";
+            return "";
         }
     }
 

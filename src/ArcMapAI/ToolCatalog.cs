@@ -223,20 +223,30 @@ namespace ArcMapAI
                 { "layer", Parameter("string", "点、多点、线或面图层名称或 list_layers 返回的 path") },
                 { "distance", Parameter("number", "有限正数缓冲距离") },
                 { "unit", EnumParameter("距离单位，默认 map-units；未知坐标系时距离按数据坐标单位解释并返回警告", "map-units", "meters", "kilometers", "feet") },
-                { "output_path", Parameter("string", "新 Shapefile 的绝对 .shp 路径；父目录必须存在，禁止覆盖任何同基础名 sidecar") }
+                { "output_path", Parameter("string", "新 Shapefile 的绝对 .shp 路径；父目录必须存在，禁止覆盖任何同基础名 sidecar") },
+                { "dry_run", Parameter("boolean", "为 true 时只返回执行前预检（输入、输出路径、坐标系、参数摘要），不执行 Geoprocessor、不创建任何文件") }
             }, new[] { "layer", "distance", "output_path" })));
             tools.Add(Tool("clip_features", "使用面裁剪图层对完整底层矢量要素类执行 Clip，不受当前选择集或定义查询影响。双方空间参考不一致时拒绝执行；均未知时警告后执行。输出可能合法地包含零要素。输出必须是不存在任何同名 sidecar 的绝对 .shp 路径，成功后独立回读并自动加载，不保存 MXD。", ObjectSchema(new Dictionary<string, object>
             {
                 { "layer", Parameter("string", "待裁剪矢量图层名称或 path") },
                 { "clip_layer", Parameter("string", "面裁剪图层名称或 path") },
-                { "output_path", Parameter("string", "新 Shapefile 的绝对 .shp 路径；父目录必须存在，禁止覆盖") }
+                { "output_path", Parameter("string", "新 Shapefile 的绝对 .shp 路径；父目录必须存在，禁止覆盖") },
+                { "dry_run", Parameter("boolean", "为 true 时只返回执行前预检，不执行 Geoprocessor、不创建任何文件") }
             }, new[] { "layer", "clip_layer", "output_path" })));
             tools.Add(Tool("spatial_join_features", "对完整底层矢量要素类执行固定 JOIN_ONE_TO_ONE/KEEP_ALL/INTERSECT 空间连接，不受选择集或定义查询影响；输出为每个目标要素生成 Join_Count 和 TARGET_FID。双方空间参考不一致时拒绝执行；输入已有 Join_Count/TARGET_FID 时拒绝。输出必须是不存在任何同名 sidecar 的绝对 .shp 路径，成功后独立回读并自动加载，不保存 MXD。", ObjectSchema(new Dictionary<string, object>
             {
                 { "target_layer", Parameter("string", "目标矢量图层名称或 path；Join_Count 表示每个目标要素相交的连接要素数") },
                 { "join_layer", Parameter("string", "连接矢量图层名称或 path") },
-                { "output_path", Parameter("string", "新 Shapefile 的绝对 .shp 路径；父目录必须存在，禁止覆盖") }
+                { "output_path", Parameter("string", "新 Shapefile 的绝对 .shp 路径；父目录必须存在，禁止覆盖") },
+                { "dry_run", Parameter("boolean", "为 true 时只返回执行前预检，不执行 Geoprocessor、不创建任何文件") }
             }, new[] { "target_layer", "join_layer", "output_path" })));
+            tools.Add(Tool("intersect_layers", "对 2-8 个完整底层矢量要素类执行固定 Intersect（join_attributes 默认 ALL，output_type INPUT），不受选择集或定义查询影响。输入空间参考不一致时拒绝执行；均未知时警告后执行。输出可能合法地包含零要素（无重叠）。输出必须是不存在任何同名 sidecar 的绝对 .shp 路径，成功后独立回读并自动加载，不保存 MXD。失败时只清理本次产生的输出文件，绝不删除执行前已存在的文件。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "input_layers", Parameter("array", "2-8 个矢量图层名称或 path 的数组") },
+                { "output_path", Parameter("string", "新 Shapefile 的绝对 .shp 路径；父目录必须存在，禁止覆盖") },
+                { "join_attributes", EnumParameter("属性保留方式，默认 ALL", "ALL", "NO_FID", "ONLY_FID") },
+                { "dry_run", Parameter("boolean", "为 true 时只返回执行前预检，不执行 Geoprocessor、不创建任何文件") }
+            }, new[] { "input_layers", "output_path" })));
             tools.Add(Tool("add_feature_layer", "把本地 Shapefile、文件地理数据库要素类或常见栅格数据加入当前地图；不会移动或修改源数据。", ObjectSchema(new Dictionary<string, object> { { "data_path", Parameter("string", "完整路径，如 C:\\data\\road.shp 或 C:\\data\\city.gdb\\road") }, { "layer_name", Parameter("string", "可选的显示名称") } }, new[] { "data_path" })));
             tools.Add(Tool("add_raster_layer", "把栅格数据加入当前地图：支持 .tif/.tiff/.img 等栅格文件、包含 hdr.adf 的 ESRI Grid 目录，以及文件地理数据库中的栅格数据集；不会移动或修改源数据。", ObjectSchema(new Dictionary<string, object>
             {

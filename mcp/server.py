@@ -561,26 +561,77 @@ def get_layer_extent_features(
 
 
 @mcp.tool()
-def buffer_features(layer: str, distance: float, output_path: str, unit: str = "map-units") -> dict[str, Any]:
-    """执行固定 FULL/ROUND/NONE 矢量缓冲；完整要素类输入，输出新 Shapefile 并自动加载。"""
+def buffer_features(
+    layer: str,
+    distance: float,
+    output_path: str,
+    unit: str = "map-units",
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """执行固定 FULL/ROUND/NONE 矢量缓冲；完整要素类输入，输出新 Shapefile 并自动加载。
+
+    dry_run=True 时只返回执行前预检（输入、输出路径、坐标系、参数摘要），不创建任何文件。
+    """
     return _execute("buffer_features", {
-        "layer": layer, "distance": distance, "output_path": output_path, "unit": unit,
+        "layer": layer, "distance": distance, "output_path": output_path,
+        "unit": unit, "dry_run": dry_run,
     })
 
 
 @mcp.tool()
-def clip_features(layer: str, clip_layer: str, output_path: str) -> dict[str, Any]:
-    """以面图层裁剪完整矢量要素类，输出新 Shapefile 并自动加载；零要素结果合法。"""
+def clip_features(
+    layer: str,
+    clip_layer: str,
+    output_path: str,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """以面图层裁剪完整矢量要素类，输出新 Shapefile 并自动加载；零要素结果合法。
+
+    dry_run=True 时只返回执行前预检，不创建任何文件。
+    """
     return _execute("clip_features", {
         "layer": layer, "clip_layer": clip_layer, "output_path": output_path,
+        "dry_run": dry_run,
     })
 
 
 @mcp.tool()
-def spatial_join_features(target_layer: str, join_layer: str, output_path: str) -> dict[str, Any]:
-    """执行一对一 KEEP_ALL/INTERSECT 空间连接，输出 Join_Count/TARGET_FID 并自动加载。"""
+def spatial_join_features(
+    target_layer: str,
+    join_layer: str,
+    output_path: str,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """执行一对一 KEEP_ALL/INTERSECT 空间连接，输出 Join_Count/TARGET_FID 并自动加载。
+
+    dry_run=True 时只返回执行前预检，不创建任何文件。
+    """
     return _execute("spatial_join_features", {
         "target_layer": target_layer, "join_layer": join_layer, "output_path": output_path,
+        "dry_run": dry_run,
+    })
+
+
+@mcp.tool()
+def intersect_layers(
+    input_layers: list[str],
+    output_path: str,
+    join_attributes: str = "ALL",
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """对 2-8 个完整矢量要素类执行固定 Intersect，输出新 Shapefile 并自动加载；零要素结果合法。
+
+    失败时只清理本次产生的输出文件；dry_run=True 时只返回执行前预检。
+    """
+    if len(input_layers) < 2:
+        raise ValueError("input_layers 至少需要 2 个图层")
+    if len(input_layers) > 8:
+        raise ValueError("input_layers 最多支持 8 个图层")
+    if join_attributes not in {"ALL", "NO_FID", "ONLY_FID"}:
+        raise ValueError("join_attributes 必须为 ALL、NO_FID 或 ONLY_FID")
+    return _execute("intersect_layers", {
+        "input_layers": list(input_layers), "output_path": output_path,
+        "join_attributes": join_attributes, "dry_run": dry_run,
     })
 
 

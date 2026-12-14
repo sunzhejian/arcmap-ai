@@ -126,6 +126,7 @@ namespace ArcMapAI
                 case "buffer_features": return BufferFeatures(document, args);
                 case "clip_features": return ClipFeatures(document, args);
                 case "spatial_join_features": return SpatialJoinFeatures(document, args);
+                case "intersect_layers": return IntersectLayers(document, args);
                 case "add_feature_layer": return AddLayer(document, args);
                 case "add_raster_layer": return AddRasterLayer(document, args);
                 case "create_contours": return CreateContours(document, args);
