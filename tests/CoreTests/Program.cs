@@ -15,7 +15,7 @@ using ArcMapAI;
 
 namespace CoreTests
 {
-    internal static class Program
+    internal static partial class Program
     {
         private static int _passed;
 
@@ -67,10 +67,14 @@ namespace CoreTests
                 TestToolPerformanceStats();
                 TestToolExecutionTrace();
                 TestToolTracePanel();
+                TestLlmStreaming();
+#if PORTABLE_TESTS
+                Console.WriteLine("Portable suite excludes three DLL checks (file routing, HTTP timeout, batch scope).");
+#else
                 TestFileToolThreadRouting();
                 TestLlmTimeoutClassification();
-                TestLlmStreaming();
                 TestBatchScope();
+#endif
                 TestToolExecutionMonitor();
                 TestToolCatalogCache();
                 TestAnalysisToolSupport();
@@ -80,6 +84,8 @@ namespace CoreTests
                 TestChatMessageQueue();
                 TestCommandSuggestionLayout();
                 TestConversationMemory();
+                TestConversationManagement();
+                TestConversationTranscript();
                 TestColorParsing();
                 TestClassificationBreaks();
                 TestThinkingRequest();
@@ -1938,6 +1944,14 @@ namespace CoreTests
             ValidateAnalysisSchema(functions, "buffer_features", new[] { "layer", "distance", "output_path" });
             ValidateAnalysisSchema(functions, "clip_features", new[] { "layer", "clip_layer", "output_path" });
             ValidateAnalysisSchema(functions, "spatial_join_features", new[] { "target_layer", "join_layer", "output_path" });
+            ValidateAnalysisSchema(functions, "intersect_layers", new[] { "input_layers", "output_path" });
+            Dictionary<string, object> intersection = (Dictionary<string, object>)functions["intersect_layers"]["parameters"];
+            Dictionary<string, object> arguments = (Dictionary<string, object>)intersection["properties"];
+            Dictionary<string, object> layers = (Dictionary<string, object>)arguments["input_layers"];
+            Assert((string)layers["type"] == "array" && (int)layers["minItems"] == 2 && (int)layers["maxItems"] == 8,
+                "相交工具必须声明 2 到 8 个输入图层");
+            Assert((string)((Dictionary<string, object>)layers["items"])["type"] == "string",
+                "相交工具必须声明每个数组成员的类型");
             ValidateAnalysisSchema(functions, "compare_mxd_style", new[] { "reference_path" });
             ValidateAnalysisSchema(functions, "inspect_map_image", new[] { "path" });
             ValidateAnalysisSchema(functions, "compare_map_images", new[] { "reference_path", "candidate_path" });
@@ -2043,6 +2057,12 @@ namespace CoreTests
                 "编辑后模型提示词必须同步替换旧文本");
             Assert(editable.Role == "你 · 排队" && editable.Files.Count == 1,
                 "编辑文本不得改变消息角色或附件");
+            using (Bitmap reference = new Bitmap(8, 8))
+                editable.Image = ChatImageAttachment.FromImage(reference);
+            editable.Replication = true;
+            editable.UpdateText("按图复刻");
+            Assert(editable.Display.Contains("全方位复刻") && editable.Display.Contains("[图片 8×8]") &&
+                !editable.Display.Contains(editable.Image.DataUrl), "会话显示文本应只记录复刻图片尺寸");
             Pass();
         }
 

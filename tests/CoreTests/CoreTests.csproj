@@ -11,6 +11,8 @@
     <FrameworkPathOverride Condition=" '$(FrameworkPathOverride)' == '' ">C:\Windows\Microsoft.NET\Framework\v4.0.30319</FrameworkPathOverride>
     <OutputPath>bin\$(Configuration)\</OutputPath>
     <LangVersion>5</LangVersion>
+    <CodePage>65001</CodePage>
+    <DefineConstants Condition="'$(PortableTests)' == 'true'">$(DefineConstants);PORTABLE_TESTS</DefineConstants>
     <PlatformTarget>x86</PlatformTarget>
     <FileAlignment>512</FileAlignment>
     <Deterministic>false</Deterministic>
@@ -26,7 +28,7 @@
     <Reference Include="System.Security" />
     <Reference Include="System.Web.Extensions" />
   </ItemGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(PortableTests)' != 'true'">
     <ProjectReference Include="..\..\src\ArcMapAI\ArcMapAI.csproj">
       <Project>{A0D24B60-AB47-4D87-89E8-8F7E9DA1DA30}</Project>
       <Name>ArcMapAI</Name>
@@ -35,6 +37,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Program.cs" />
+    <Compile Include="ConversationTests.cs" />
     <Compile Include="..\..\src\ArcMapAI\AppLog.cs">
       <Link>Source\AppLog.cs</Link>
     </Compile>
@@ -64,6 +67,12 @@
     </Compile>
     <Compile Include="..\..\src\ArcMapAI\ConversationStore.cs">
       <Link>Source\ConversationStore.cs</Link>
+    </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ConversationTranscript.cs">
+      <Link>Source\ConversationTranscript.cs</Link>
+    </Compile>
+    <Compile Include="..\..\src\ArcMapAI\ConversationHistoryForm.cs">
+      <Link>Source\ConversationHistoryForm.cs</Link>
     </Compile>
     <Compile Include="..\..\src\ArcMapAI\CommandSuggestionLayout.cs">
       <Link>Source\CommandSuggestionLayout.cs</Link>

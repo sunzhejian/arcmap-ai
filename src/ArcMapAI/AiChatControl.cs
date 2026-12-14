@@ -10,7 +10,8 @@ namespace ArcMapAI
 {
     internal sealed class AiChatControl : UserControl
     {
-        private readonly RichTextBox _history = new RichTextBox();
+        private readonly ConversationTranscript _history = new ConversationTranscript();
+        private readonly Button _earlier = new Button();
         private readonly ToolTracePanel _toolTracePanel = new ToolTracePanel();
         private readonly TextBox _input = new TextBox();
         private readonly Button _send = new Button();
@@ -126,21 +127,20 @@ namespace ArcMapAI
             List<ChatMemoryTurn> turns = _memory.Turns;
             _agent.RestoreHistory(_memory.ForModel());
             _toolTracePanel.Clear();
-            _history.Clear();
+            _history.Restore(turns, restoredPrefix + (turns.Count / 2) + " 轮对话");
+            UpdateEarlierButton();
             if (turns.Count == 0)
             {
                 AppendMessage("ArcMap AI", "输入 /ai 选择 GIS 指令，Ctrl+V 可粘贴截图或文件。Enter 发送/排队，Ctrl+Enter 插话，Shift+Enter 换行。会话会在本机自动保存。", Color.FromArgb(35, 46, 62));
                 if (!String.IsNullOrEmpty(_memory.LastError))
                     _status.Text = _memory.LastError;
-                return;
             }
-            AppendMessage("会话记忆", restoredPrefix + (turns.Count / 2) + " 轮对话；点击“新对话”可新开，点击“历史”可切换。", Color.Gray);
-            foreach (ChatMemoryTurn turn in turns)
-            {
-                bool user = String.Equals(turn.Role, "user", StringComparison.OrdinalIgnoreCase);
-                AppendMessage(user ? "你" : "ArcMap AI", turn.Text,
-                    user ? Color.FromArgb(24, 87, 164) : Color.FromArgb(35, 46, 62));
-            }
+        }
+
+        private void UpdateEarlierButton()
+        {
+            _earlier.Visible = _history.EarlierExchanges > 0;
+            _earlier.Text = "加载更早的对话（还有 " + _history.EarlierExchanges + " 轮）";
         }
 
         private void StartNewConversation()
@@ -156,7 +156,8 @@ namespace ArcMapAI
             ClearAttachedImage();
             ClearAttachedFiles();
             _toolTracePanel.Clear();
-            _history.Clear();
+            _history.ResetTranscript();
+            UpdateEarlierButton();
             AppendMessage("ArcMap AI", "新对话已开始。旧会话已保留，可从“历史”重新打开。", Color.Gray);
             _status.Text = "新会话 · 输入 /ai 选择 GIS 指令";
             _input.Focus();
@@ -169,13 +170,7 @@ namespace ArcMapAI
                 _status.Text = "正在处理当前请求，完成后再查看历史";
                 return;
             }
-            List<ConversationSessionInfo> sessions = _sessions.ListSessions();
-            if (sessions.Count == 0)
-            {
-                _status.Text = "还没有已保存的历史会话";
-                return;
-            }
-            using (ConversationHistoryForm form = new ConversationHistoryForm(sessions, _memory.FilePath))
+            using (ConversationHistoryForm form = new ConversationHistoryForm(_sessions))
             {
                 if (form.ShowDialog(FindForm()) != DialogResult.OK || form.SelectedSession == null)
                     return;
@@ -185,9 +180,17 @@ namespace ArcMapAI
                     _status.Text = "已是当前会话";
                     return;
                 }
-                if (!_sessions.Open(form.SelectedSession.FilePath))
+                try
                 {
-                    _status.Text = "该会话没有可恢复的内容";
+                    if (!_sessions.Open(form.SelectedSession.FilePath))
+                    {
+                        _status.Text = "该会话没有可恢复的内容";
+                        return;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _status.Text = ex.GetBaseException().Message;
                     return;
                 }
                 _memory = _sessions.Current;
@@ -428,6 +431,15 @@ namespace ArcMapAI
             _history.DetectUrls = true;
             _history.Margin = new Padding(8);
             historyHost.Controls.Add(_history);
+            _earlier.Dock = DockStyle.Top;
+            _earlier.Height = 28;
+            _earlier.FlatStyle = FlatStyle.Flat;
+            _earlier.FlatAppearance.BorderSize = 0;
+            _earlier.ForeColor = Color.FromArgb(24, 87, 164);
+            _earlier.BackColor = Color.FromArgb(238, 244, 251);
+            _earlier.Visible = false;
+            _earlier.Click += delegate { _history.LoadEarlier(); UpdateEarlierButton(); };
+            historyHost.Controls.Add(_earlier);
             // Tool records stay in their own collapsible, independently
             // scrollable strip instead of becoming tall RichTextBox messages.
             _toolTracePanel.Dock = DockStyle.Bottom;
@@ -1722,17 +1734,7 @@ namespace ArcMapAI
 
         private void AppendMessage(string role, string text, Color color)
         {
-            if (_history.TextLength > 0) _history.AppendText(Environment.NewLine + Environment.NewLine);
-            _history.SelectionStart = _history.TextLength;
-            _history.SelectionLength = 0;
-            _history.SelectionFont = new Font(_history.Font, FontStyle.Bold);
-            _history.SelectionColor = color;
-            _history.AppendText(role);
-            _history.SelectionFont = _history.Font;
-            _history.SelectionColor = Color.FromArgb(45, 50, 58);
-            _history.AppendText(Environment.NewLine + text);
-            _history.SelectionStart = _history.TextLength;
-            _history.ScrollToCaret();
+            _history.AppendMessage(role, text, color);
         }
 
         private void AppendStreamingText(string text)

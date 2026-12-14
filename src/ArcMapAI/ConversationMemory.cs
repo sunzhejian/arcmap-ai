@@ -32,6 +32,7 @@ namespace ArcMapAI
         public int SchemaVersion { get; set; }
         public string CreatedUtc { get; set; }
         public string UpdatedUtc { get; set; }
+        public string Title { get; set; }
         public List<ChatMemoryTurn> Turns { get; set; }
 
         public ChatMemoryFile()
@@ -50,6 +51,8 @@ namespace ArcMapAI
         internal const int MaximumTurns = 100;
         internal const int MaximumCharacters = 120000;
         internal const int MaximumTurnCharacters = 24000;
+        internal const int MaximumTitleCharacters = 80;
+        private const int MaximumFileBytes = 2 * 1024 * 1024;
         internal const int ModelTurnLimit = 40;
         internal const int ModelCharacterLimit = 40000;
         internal const int ModelTurnCharacters = 18000;
@@ -71,15 +74,37 @@ namespace ArcMapAI
 
         public string Title
         {
-            get
+            get { return TitleOf(_data); }
+        }
+
+        internal static string TitleOf(ChatMemoryFile data)
+        {
+            if (!String.IsNullOrWhiteSpace(data.Title))
+                return data.Title;
+            foreach (ChatMemoryTurn turn in data.Turns)
             {
-                foreach (ChatMemoryTurn turn in _data.Turns)
-                {
-                    if (String.Equals(turn.Role, "user", StringComparison.OrdinalIgnoreCase))
-                        return MakeTitle(turn.Text);
-                }
-                return "空白会话";
+                if (String.Equals(turn.Role, "user", StringComparison.OrdinalIgnoreCase))
+                    return MakeTitle(turn.Text);
             }
+            return "空白会话";
+        }
+
+        // Change the title only. Keep the on-disk turns (including any unknown fields)
+        // and the last exchange time, which determines the session restored at startup.
+        internal void RenameStoredSession(string path, string title)
+        {
+            title = (title ?? "").Trim();
+            if (title.Length == 0 || title.Length > MaximumTitleCharacters ||
+                title.IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0)
+                throw new ArgumentException("请填写 1 到 80 个字符的单行标题。");
+            DateTime lastWrite = File.GetLastWriteTimeUtc(path);
+            Dictionary<string, object> fields = JsonUtil.Object(ReadJson(path));
+            if (JsonUtil.List(fields, "Turns").Count < 2 || JsonUtil.Int(fields, "SchemaVersion", 1) != 1)
+                throw new InvalidDataException("无法识别该会话格式，已保留原文件。");
+            fields["Title"] = title;
+            WriteAtomically(path, JsonUtil.Serialize(fields), true, lastWrite);
+            if (String.Equals(_path, path, StringComparison.OrdinalIgnoreCase))
+                _data.Title = title;
         }
 
         private ConversationMemory(string path, ChatMemoryFile data)
@@ -123,15 +148,16 @@ namespace ArcMapAI
             {
                 if (File.Exists(path))
                 {
-                    JavaScriptSerializer serializer = new JavaScriptSerializer();
-                    serializer.MaxJsonLength = Int32.MaxValue;
-                    ChatMemoryFile parsed = serializer.Deserialize<ChatMemoryFile>(
-                        File.ReadAllText(path, Encoding.UTF8));
+                    ChatMemoryFile parsed = new JavaScriptSerializer().Deserialize<ChatMemoryFile>(ReadJson(path));
                     if (parsed != null && parsed.Turns != null)
                         data = parsed;
                     else
                         error = "会话记忆格式无效。";
                 }
+            }
+            catch (IOException ex)
+            {
+                error = "会话记忆读取失败：" + ex.GetBaseException().Message;
             }
             catch (Exception ex)
             {
@@ -146,6 +172,22 @@ namespace ArcMapAI
         public List<ChatMemoryTurn> Turns
         {
             get { return new List<ChatMemoryTurn>(_data.Turns); }
+        }
+
+        // Work backwards in whole exchanges, always showing at least one pair.
+        internal static int PageStart(IList<ChatMemoryTurn> turns, int end)
+        {
+            int start = end;
+            int characters = 0;
+            while (start >= 2 && end - start < 16)
+            {
+                int size = turns[start - 2].Text.Length + turns[start - 1].Text.Length;
+                if (start < end && characters + size > 16000)
+                    break;
+                characters += size;
+                start -= 2;
+            }
+            return start;
         }
 
         public bool AppendExchange(string userText, string assistantText)
@@ -207,26 +249,40 @@ namespace ArcMapAI
 
         private bool Save()
         {
-            string temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                string directory = Path.GetDirectoryName(_path);
-                Directory.CreateDirectory(directory);
-                JavaScriptSerializer serializer = new JavaScriptSerializer();
-                serializer.MaxJsonLength = Int32.MaxValue;
-                File.WriteAllText(temporary, serializer.Serialize(_data), new UTF8Encoding(false));
-                if (File.Exists(_path))
-                    File.Replace(temporary, _path, null, true);
-                else
-                    File.Move(temporary, _path);
+                Directory.CreateDirectory(Path.GetDirectoryName(_path));
+                WriteAtomically(_path, JsonUtil.Serialize(_data), File.Exists(_path), null);
                 LastError = "";
                 return true;
             }
             catch (Exception ex)
             {
                 LastError = "会话记忆保存失败：" + ex.GetBaseException().Message;
-                try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
                 return false;
+            }
+        }
+
+        internal static void WriteAtomically(string path, string content, bool replace, DateTime? expectedWrite)
+        {
+            string temporary = Path.Combine(Path.GetDirectoryName(path), Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                File.WriteAllText(temporary, content, new UTF8Encoding(false));
+                if (expectedWrite.HasValue)
+                {
+                    if (File.GetLastWriteTimeUtc(path) != expectedWrite.Value)
+                        throw new IOException("该会话已更新，请重新打开历史会话后再试。");
+                    File.SetLastWriteTimeUtc(temporary, expectedWrite.Value);
+                }
+                if (replace)
+                    File.Replace(temporary, path, null, true);
+                else
+                    File.Move(temporary, path);
+            }
+            finally
+            {
+                try { if (File.Exists(temporary)) File.Delete(temporary); } catch { }
             }
         }
 
@@ -263,16 +319,23 @@ namespace ArcMapAI
             return data;
         }
 
+        private static string ReadJson(string path)
+        {
+            using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.Read | FileShare.Delete))
+            {
+                if (stream.Length > MaximumFileBytes)
+                    throw new IOException("会话文件超过读取上限。");
+                using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
+                    return reader.ReadToEnd();
+            }
+        }
+
         internal static ChatMemoryFile ReadFile(string path)
         {
             try
             {
-                if (!File.Exists(path))
-                    return null;
-                JavaScriptSerializer serializer = new JavaScriptSerializer();
-                serializer.MaxJsonLength = Int32.MaxValue;
-                ChatMemoryFile data = serializer.Deserialize<ChatMemoryFile>(
-                    File.ReadAllText(path, Encoding.UTF8));
+                ChatMemoryFile data = new JavaScriptSerializer().Deserialize<ChatMemoryFile>(ReadJson(path));
                 return data == null ? null : Normalize(data);
             }
             catch

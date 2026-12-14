@@ -94,6 +94,7 @@
     <Compile Include="LlmContext.cs" />
     <Compile Include="ConversationMemory.cs" />
     <Compile Include="ConversationStore.cs" />
+    <Compile Include="ConversationTranscript.cs" />
     <Compile Include="CommandSuggestionLayout.cs" />
     <Compile Include="FileTools.cs" />
     <Compile Include="ZipToolSupport.cs" />

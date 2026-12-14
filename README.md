@@ -1,5 +1,7 @@
 # ArcMap AI
 
+[v0.17.0 安装包与源码](https://github.com/sunzhejian/arcmap-ai/releases/tag/v0.17.0) · [本版变化与验证范围](docs/releases/v0.17.0.md)
+
 在 ArcMap 10.8 中直接操作地图的 AI 助手：ArcMap 内嵌对话面板 + 本地 MCP 服务，共用同一套 ArcObjects 地图执行器。模型接口采用 OpenAI Chat Completions 兼容格式，可接入任意兼容服务。
 
 > 本项目不附带 ArcGIS、ArcObjects 或任何 Esri 授权文件。使用前需自行安装并授权 ArcGIS Desktop。
@@ -10,7 +12,7 @@
 - **多模型配置**：保存、切换、编辑和删除多个 OpenAI 兼容模型；支持完整 URL、自定义模型 ID、可选 `temperature`，以及按模型保存的思考模式和思考强度。
 - **图片读图**：在输入框按 `Ctrl+V`，可直接附加剪贴板截图或复制的图片文件；发送时按 OpenAI `image_url` 格式传给模型。支持替换、移除和仅发图片，需使用支持视觉输入的模型。
 - **文件附件与浏览**：可从资源管理器复制一个或多个文件后直接粘贴，也可粘贴单个完整文件路径；附件栏可选中移除，移除只取消对话引用，不删除磁盘文件。模型可通过文件工具浏览目录、读取文本、只读检查 MXD、打开 MXD、复制文件或将单个文件移入回收站。
-- **会话记忆与历史**：成功完成的问答会按会话保存在本机，关闭面板或重启 ArcMap 后恢复最近会话；“新对话”创建独立会话且不覆盖旧记录，“历史”可查看并重新打开旧会话继续对话。只保存可见问答，不保存截图 Base64 或工具中间结果。
+- **会话记忆与历史**支持在本机搜索标题和问答、重命名、导出、归档和恢复。重启后打开最近有交流的会话，长对话分段显示。
 - **全方位复刻**：输入 `/ai` 选择“全方位复刻”，或点击命令栏“复刻”按钮，可直接选择/粘贴参考截图、MXD、文本、表格或空间数据。插件会注入严格的复刻流程，模型连续执行参考读取、地图核对、图层/配色/标注/布局复刻和结果核验；`.mxd` 参考优先通过 `inspect_mxd_style` 只读提取 renderer、符号颜色与尺寸、标注、透明度和布局参数并生成结构化复刻清单；执行阶段用 `apply_reference_layer_style` 按参考逐项写入、用 `get_layer_style` 回读比对，最终逐项汇报 `done / failed / unsupported`；不会自动切换文档、删除文件或覆盖导出。
 - **地图渲染与标注**：支持为栅格设置内置或自定义色带、拉伸方式和波段，为矢量图层设置填充、描边、线宽、点大小和透明度，并按字段开启标注。还支持数值字段的等间距/分位数分级配色，以及分类字段的唯一值配色。更改只作用于当前 MXD 显示，不改源数据。
 - **布局整饰**：可向当前 PageLayout 添加标题、图例、比例尺、指北针和数据来源，并切换到布局视图；重跑会替换同名 ArcMapAI 元素，不会删除其他版面内容。
@@ -26,7 +28,16 @@
 - **按需启动**：只有打开 AI 面板时才监听本地端口；关闭面板即停止桥并清理连接状态。
 - **本地安全边界**：桥仅监听 `127.0.0.1`，使用随机令牌校验请求；API Key 通过 Windows DPAPI 按当前用户加密。会话记忆以 UTF-8 明文保存在 `%APPDATA%\ArcMapAI\conversations\sessions`，仅当前 Windows 用户可读，不会额外上传。
 
-## 已实现的地图工具
+## 管理历史会话
+
+点击面板顶部的 **历史**。输入 `水系 DEM` 可以找到同时包含这两个词的会话。关键词可以分别出现在标题、提问和回答中，英文忽略大小写。双击结果或按 Enter 继续对话。
+
+- **重命名**最多可输入 80 个字符。原问答与最后交流时间保持不变。
+- **导出**可将选中会话已保存的问答写入新建的 UTF-8 文本或 Markdown 文件。Markdown 以原文块保留消息，已有文件不会被覆盖。分享前请检查问答中的地名、路径和其他敏感信息。
+- **归档**当前会话前需先切换到另一会话或点击“新对话”。确认后记录移到 `sessions\archive`，勾选“已归档”可搜索、导出或恢复。归档记录不会在启动时自动打开。
+- **加载更早的对话**每次显示最多 8 轮，按约 1.6 万字符分段，至少显示一整轮。分页不改变模型上下文。每个会话仍保留最近最多 50 轮、合计约 12 万字符，单条最多约 2.4 万字符。搜索与导出只包括已保存的内容，不含工具原始返回或图片数据。
+
+## 已实现的 49 个工具
 
 | 工具 | 作用 |
 | --- | --- |
@@ -38,11 +49,21 @@
 | `apply_reference_layer_style` | 把 `inspect_mxd_style` 的单个图层样式对象写入当前文档对应图层，逐项返回 applied/failed/unsupported；批量写入可用 `refresh=false` 延迟重绘 |
 | `get_layout_style` | 只读读取当前内存 PageLayout 的页面、元素类型/边界/文字/比例/地图关联，以及重复元素和组件碰撞的 `layout_overlaps` 报告 |
 | `apply_reference_layout` | 按参考 MXD 原生布局载荷恢复主图框及整饰元素；默认去重同名高重叠重复项，避免组件叠压；`deduplicate_overlaps=false` 可严格逐元素复制 |
+| `compare_mxd_style` | 比较当前地图与参考 MXD 的样式和布局差异 |
+| `inspect_map_image` | 分析参考图片的尺寸、颜色、内容范围 |
+| `compare_map_images` | 按区域比较参考图与结果图，返回误差和相似度 |
 | `zoom_to_layer` | 缩放到指定图层 |
 | `zoom_to_full_extent` | 缩放到全图 |
 | `zoom_to_selection` | 缩放到选择集 |
 | `set_layer_visibility` | 显示或隐藏图层 |
+| `move_layer` | 调整顶层图层顺序 |
+| `set_layer_transparency` | 调整单个图层的透明度 |
+| `get_raster_info` | 读取栅格波段、像元、空间参考和已有统计值 |
 | `set_raster_symbology` | 栅格色带、拉伸、波段和反转显示 |
+| `set_raster_classified_colors` | 应用栅格分级断点、颜色和图例文字 |
+| `add_raster_layer` | 添加栅格图层 |
+| `create_contours` | 根据高程栅格生成等高线 |
+| `create_hillshade` | 根据高程栅格生成山体阴影 |
 | `set_vector_symbology` | 矢量填充、描边、线宽、点大小和透明度 |
 | `set_graduated_colors` | 数值字段等间距/分位数分级配色 |
 | `set_unique_value_colors` | 分类字段唯一值配色 |
@@ -50,16 +71,27 @@
 | `compose_map_layout` | 添加布局标题、图例、比例尺、指北针和来源 |
 | `select_features` | 按 SQL 条件新建、追加或减选 |
 | `clear_selection` | 清除单图层或全图选择 |
+| `select_by_location` | 根据图层间的空间关系选择要素 |
+| `get_layer_statistics` | 统计数值字段，标记扫描是否截断 |
+| `set_definition_query` | 校验、设置或清除图层定义查询 |
+| `get_layer_extent_features` | 统计指定范围内的要素数量、面积与密度 |
+| `buffer_features` | 按指定距离生成缓冲区 |
+| `clip_features` | 使用面图层裁剪要素 |
+| `spatial_join_features` | 按相交关系执行一对一空间连接 |
+| `intersect_layers` | 计算 2 到 8 个矢量图层的交集 |
 | `add_feature_layer` | 添加 Shapefile、文件 GDB 要素类或常见栅格 |
 | `remove_layer` | 从当前文档移除图层，不删除源数据 |
 | `export_map` | 按目标 DPI 计算真实像素尺寸并导出 PNG、JPEG 或 PDF；PNG/JPEG 会回读校验宽高，禁止覆盖已有文件 |
 | `list_directory` | 只读列出一个目录中的文件和子目录 |
 | `read_text_file` | 读取文本文件，自动识别 UTF-8、UTF-16 和 GB18030 |
+| `extract_zip` | 将 ZIP 解压到新目录，校验文件路径、数量与解压大小 |
 | `inspect_mxd` | 只读检查另一个 MXD 的数据框和图层，不切换当前文档 |
 | `inspect_mxd_style` | 只读提取参考 MXD 的高保真样式（renderer、符号颜色与尺寸、标注、透明度、布局元素）并生成结构化复刻清单，不切换文档、不修改参考文件 |
 | `open_mxd` | 仅在用户明确要求时打开 MXD，不自动保存当前文档 |
 | `copy_file` | 复制到新路径，不覆盖已有文件 |
 | `delete_file` | 将单个文件移入 Windows 回收站；用户确认路径后才可调用 |
+
+缓冲区、裁剪、空间连接和相交工具都使用完整底层要素类，忽略当前选择集和定义查询。传入 `dry_run=true` 可以先检查输入、坐标系和输出路径。实际执行会写入新的 Shapefile 并将结果加载到当前地图。
 
 ## 架构
 
@@ -198,7 +230,10 @@ MCP 客户端配置示例（把路径替换为本机绝对路径）：
 ## 测试
 
 ```powershell
-# 不依赖 ArcMap 的 C# 核心逻辑测试
+# Windows 上无需安装 ArcObjects 的测试
+python test.py --portable
+
+# 已安装 ArcGIS Desktop 的完整回归，包括插件 DLL 检查
 python test.py
 
 # 构建脚本和安装器的 Python 测试
@@ -210,7 +245,7 @@ cd mcp
 .venv\Scripts\python.exe live_test.py
 ```
 
-- `test.py`：颜色解析、分级断点、指令排序、制图准则、JSON 和图片压缩。
+- `test.py` 覆盖会话存储、窗口异步搜索与翻页、工具参数、制图与图像处理等。GitHub Actions 使用 `--portable`，文件线程分派、HTTP 超时和批次刷新三组插件 DLL 测试在本机完整回归时执行。
 - `tests/test_install.py`：安装包结构、AddInID、版本一致性和 ArcMap 进程检测。
 - `smoke_test.py`：MCP stdio 协议与工具发现。
 - `integration_test.py`：MCP 到模拟 HTTP 桥的集成测试，不启动 ArcMap。
@@ -237,6 +272,9 @@ cd mcp
 
 - [开发计划与验证方案](docs/DEVELOPMENT_PLAN.md)
 - [变更记录](CHANGELOG.md)
+- [v0.17.0 发布说明](docs/releases/v0.17.0.md)
+- [v0.16.0 发布说明](docs/releases/v0.16.0.md)
+- [v0.15.0 发布说明](docs/releases/v0.15.0.md)
 - [v0.13.1 发布说明](docs/releases/v0.13.1.md)
 - [v0.13.0 发布说明](docs/releases/v0.13.0.md)
 - [v0.12.0 发布说明](docs/releases/v0.12.0.md)

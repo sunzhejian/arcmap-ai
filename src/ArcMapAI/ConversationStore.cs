@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
+using System.Threading;
 
 namespace ArcMapAI
 {
@@ -11,8 +13,9 @@ namespace ArcMapAI
         public string Title { get; set; }
         public string UpdatedUtc { get; set; }
         public int TurnCount { get; set; }
+        public string Preview { get; set; }
 
-        public string DisplayLabel
+        public string LocalTime
         {
             get
             {
@@ -20,12 +23,17 @@ namespace ArcMapAI
                 if (!DateTime.TryParse(UpdatedUtc, CultureInfo.InvariantCulture,
                     DateTimeStyles.RoundtripKind, out updated))
                     updated = DateTime.MinValue;
-                string when = updated == DateTime.MinValue
+                return updated == DateTime.MinValue
                     ? "未知时间"
-                    : updated.ToLocalTime().ToString("MM-dd HH:mm");
-                return when + "  ·  " + Title + "  ·  " + (TurnCount / 2) + " 轮";
+                    : updated.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
             }
         }
+    }
+
+    internal sealed class ConversationSearchResult
+    {
+        internal readonly List<ConversationSessionInfo> Matches = new List<ConversationSessionInfo>();
+        internal int Skipped;
     }
 
     internal sealed class ConversationStore
@@ -56,6 +64,9 @@ namespace ArcMapAI
 
         internal static ConversationStore LoadFrom(string directory)
         {
+            directory = Path.GetFullPath(directory);
+            if (directory.Length > Path.GetPathRoot(directory).Length)
+                directory = directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             Directory.CreateDirectory(directory);
             ConversationMemory latest = LoadLatest(directory);
             if (latest == null)
@@ -73,6 +84,7 @@ namespace ArcMapAI
 
         public bool Open(string path)
         {
+            ValidatePath(path, false);
             ConversationMemory memory = ConversationMemory.LoadFrom(path);
             if (memory.Count == 0)
                 return false;
@@ -82,44 +94,148 @@ namespace ArcMapAI
 
         public List<ConversationSessionInfo> ListSessions()
         {
-            List<ConversationSessionInfo> sessions = new List<ConversationSessionInfo>();
-            try
+            return Search("", false, CancellationToken.None).Matches;
+        }
+
+        private string Folder(bool archived)
+        {
+            return archived ? Path.Combine(_directory, "archive") : _directory;
+        }
+
+        private void ValidatePath(string path, bool archived)
+        {
+            if (!String.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), Folder(archived),
+                    StringComparison.OrdinalIgnoreCase) ||
+                !String.Equals(Path.GetExtension(path), ".json", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("请选择历史列表中的会话。");
+            if (!File.Exists(path))
+                throw new FileNotFoundException("会话已移动或无法访问。");
+        }
+
+        internal ConversationSearchResult Search(string query, bool archived, CancellationToken cancellation)
+        {
+            ConversationSearchResult result = new ConversationSearchResult();
+            string[] words = (query ?? "").Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            string folder = Folder(archived);
+            cancellation.ThrowIfCancellationRequested();
+            if (archived && !Directory.Exists(folder))
+                return result;
+            foreach (string path in Directory.EnumerateFiles(folder, "*.json"))
             {
-                foreach (string path in Directory.GetFiles(_directory, "*.json"))
+                cancellation.ThrowIfCancellationRequested();
+                ChatMemoryFile data = ConversationMemory.ReadFile(path);
+                if (data == null || data.Turns.Count == 0)
                 {
-                    ChatMemoryFile data = ConversationMemory.ReadFile(path);
-                    if (data == null || data.Turns == null || data.Turns.Count == 0)
-                        continue;
-                    sessions.Add(new ConversationSessionInfo
-                    {
-                        FilePath = path,
-                        Title = TitleOf(data),
-                        UpdatedUtc = data.UpdatedUtc ?? "",
-                        TurnCount = data.Turns.Count
-                    });
+                    result.Skipped++;
+                    continue;
                 }
+                string title = ConversationMemory.TitleOf(data);
+                string preview = MatchPreview(data, title, words);
+                if (preview != null)
+                    result.Matches.Add(new ConversationSessionInfo
+                    {
+                        FilePath = path, Title = title, Preview = preview,
+                        UpdatedUtc = data.UpdatedUtc, TurnCount = data.Turns.Count
+                    });
             }
-            catch (Exception ex)
-            {
-                AppLog.Error("memory", "列出历史会话失败: " + ex.GetBaseException().Message);
-            }
-            sessions.Sort(delegate(ConversationSessionInfo left, ConversationSessionInfo right)
+            result.Matches.Sort(delegate(ConversationSessionInfo left, ConversationSessionInfo right)
             {
                 return String.Compare(right.UpdatedUtc, left.UpdatedUtc, StringComparison.Ordinal);
             });
-            return sessions;
+            return result;
+        }
+
+        private static string MatchPreview(ChatMemoryFile data, string title, string[] words)
+        {
+            ChatMemoryTurn hit = null;
+            int offset = 0;
+            foreach (string word in words)
+            {
+                if (title.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0)
+                    continue;
+                bool found = false;
+                for (int i = data.Turns.Count - 1; i >= 0; i--)
+                {
+                    int index = data.Turns[i].Text.IndexOf(word, StringComparison.OrdinalIgnoreCase);
+                    if (index < 0) continue;
+                    if (hit == null)
+                    {
+                        hit = data.Turns[i];
+                        offset = index;
+                    }
+                    found = true;
+                    break;
+                }
+                if (!found) return null;
+            }
+            if (hit == null) hit = data.Turns[data.Turns.Count - 1];
+            int start = Math.Max(0, offset - 10);
+            int length = Math.Min(120, hit.Text.Length - start);
+            return (hit.Role == "user" ? "你 · " : "AI · ") + (start > 0 ? "…" : "") +
+                hit.Text.Substring(start, length).Replace('\r', ' ').Replace('\n', ' ').Trim() +
+                (start + length < hit.Text.Length ? "…" : "");
+        }
+
+        internal void Rename(string path, string title)
+        {
+            ValidatePath(path, false);
+            _current.RenameStoredSession(path, title);
+        }
+
+        internal string MoveSession(string path, bool toArchive)
+        {
+            ValidatePath(path, !toArchive);
+            if (String.Equals(Path.GetFullPath(path), _current.FilePath, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("请先切换到其他会话或新建对话，再归档当前会话。");
+            string folder = Folder(toArchive);
+            Directory.CreateDirectory(folder);
+            string destination = Path.Combine(folder, Path.GetFileName(path));
+            File.Move(path, destination);
+            return destination;
+        }
+
+        internal void Export(string path, bool archived, string output)
+        {
+            ValidatePath(path, archived);
+            string extension = Path.GetExtension(output).ToLowerInvariant();
+            if (extension != ".txt" && extension != ".md")
+                throw new ArgumentException("请使用 .txt 或 .md 文件名。");
+            if (File.Exists(output))
+                throw new IOException("目标文件已存在，请换一个文件名。");
+            ChatMemoryFile data = ConversationMemory.ReadFile(path);
+            if (data == null || data.Turns.Count == 0)
+                throw new InvalidDataException("无法读取已保存的问答。");
+            bool markdown = extension == ".md";
+            StringBuilder text = new StringBuilder();
+            text.AppendLine(markdown ? "# ArcMap AI 会话记录" : "ArcMap AI 会话记录");
+            AppendLiteral(text, ConversationMemory.TitleOf(data), markdown);
+            foreach (ChatMemoryTurn turn in data.Turns)
+            {
+                text.Append(markdown ? "## " : "").AppendLine(turn.Role == "user" ? "你" : "ArcMap AI");
+                AppendLiteral(text, turn.Text, markdown);
+            }
+            ConversationMemory.WriteAtomically(output, text.ToString(), false, null);
+        }
+
+        // Keep pasted HTML, remote image links and model output literal in Markdown viewers.
+        private static void AppendLiteral(StringBuilder text, string value, bool markdown)
+        {
+            text.AppendLine();
+            foreach (string line in value.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
+                text.Append(markdown ? "    " : "").AppendLine(line);
+            text.AppendLine();
         }
 
         private static ConversationMemory LoadLatest(string directory)
         {
-            List<string> files = new List<string>(Directory.GetFiles(directory, "*.json"));
-            files.Sort(delegate(string left, string right)
+            FileInfo[] files = new DirectoryInfo(directory).GetFiles("*.json");
+            Array.Sort(files, delegate(FileInfo left, FileInfo right)
             {
-                return File.GetLastWriteTimeUtc(right).CompareTo(File.GetLastWriteTimeUtc(left));
+                return right.LastWriteTimeUtc.CompareTo(left.LastWriteTimeUtc);
             });
-            foreach (string path in files)
+            foreach (FileInfo file in files)
             {
-                ConversationMemory memory = ConversationMemory.LoadFrom(path);
+                ConversationMemory memory = ConversationMemory.LoadFrom(file.FullName);
                 if (memory.Count > 0)
                     return memory;
             }
@@ -130,19 +246,6 @@ namespace ArcMapAI
         {
             return DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" +
                 Guid.NewGuid().ToString("N").Substring(0, 8) + ".json";
-        }
-
-        private static string TitleOf(ChatMemoryFile data)
-        {
-            foreach (ChatMemoryTurn turn in data.Turns)
-            {
-                if (String.Equals(turn.Role, "user", StringComparison.OrdinalIgnoreCase))
-                {
-                    string value = (turn.Text ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
-                    return value.Length > 42 ? value.Substring(0, 42) + "…" : value;
-                }
-            }
-            return "空白会话";
         }
     }
 }

@@ -8,6 +8,7 @@ on:
       - "src/ArcMapAI/**"
       - "tests/**"
       - "build.py"
+      - "install.py"
       - "test.py"
       - ".github/workflows/ci.yml"
   pull_request:
@@ -16,7 +17,9 @@ on:
       - "src/ArcMapAI/**"
       - "tests/**"
       - "build.py"
+      - "install.py"
       - "test.py"
+      - ".github/workflows/ci.yml"
   workflow_dispatch:
 
 permissions:
@@ -26,6 +29,8 @@ jobs:
   test:
     runs-on: windows-latest
     timeout-minutes: 10
+    env:
+      PYTHONUTF8: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -44,8 +49,8 @@ jobs:
       - name: MCP mock bridge integration
         run: python mcp/integration_test.py
 
-      - name: Core logic tests
-        run: python test.py
+      - name: Core logic tests without ArcObjects
+        run: python test.py --portable
 
       - name: Python delivery tests
         run: python -m unittest discover -s tests -p "test_*.py" -v

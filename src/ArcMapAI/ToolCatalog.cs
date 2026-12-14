@@ -7,7 +7,7 @@ namespace ArcMapAI
         private static readonly List<Dictionary<string, object>> CachedTools = BuildOpenAiTools();
 
         // The schema is immutable after startup. Reusing it avoids rebuilding
-        // 36 nested tool definitions on every Agent tool round.
+        // the nested tool definitions on every Agent tool round.
         public static List<Dictionary<string, object>> CreateOpenAiTools()
         {
             return CachedTools;
@@ -242,7 +242,7 @@ namespace ArcMapAI
             }, new[] { "target_layer", "join_layer", "output_path" })));
             tools.Add(Tool("intersect_layers", "对 2-8 个完整底层矢量要素类执行固定 Intersect（join_attributes 默认 ALL，output_type INPUT），不受选择集或定义查询影响。输入空间参考不一致时拒绝执行；均未知时警告后执行。输出可能合法地包含零要素（无重叠）。输出必须是不存在任何同名 sidecar 的绝对 .shp 路径，成功后独立回读并自动加载，不保存 MXD。失败时只清理本次产生的输出文件，绝不删除执行前已存在的文件。", ObjectSchema(new Dictionary<string, object>
             {
-                { "input_layers", Parameter("array", "2-8 个矢量图层名称或 path 的数组") },
+                { "input_layers", StringArrayParameter("2-8 个矢量图层名称或 path 的数组", 2, 8) },
                 { "output_path", Parameter("string", "新 Shapefile 的绝对 .shp 路径；父目录必须存在，禁止覆盖") },
                 { "join_attributes", EnumParameter("属性保留方式，默认 ALL", "ALL", "NO_FID", "ONLY_FID") },
                 { "dry_run", Parameter("boolean", "为 true 时只返回执行前预检，不执行 Geoprocessor、不创建任何文件") }

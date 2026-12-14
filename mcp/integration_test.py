@@ -148,6 +148,16 @@ async def _exercise_mcp(server_path: pathlib.Path, environment: dict[str, str]) 
             assert not joined.isError, _blob(joined)
             assert "spatial_join_features" in _blob(joined), _blob(joined)
 
+            preview = await session.call_tool("intersect_layers", {
+                "input_layers": ["区县面", "道路缓冲区"], "dry_run": True,
+                "output_path": r"C:\analysis\相交 预检.shp",
+            })
+            assert not preview.isError and "intersect_layers" in _blob(preview), _blob(preview)
+            invalid = await session.call_tool("intersect_layers", {
+                "input_layers": ["区县面"], "output_path": r"C:\analysis\invalid.shp",
+            })
+            assert invalid.isError and "至少需要 2" in _blob(invalid), _blob(invalid)
+
 
 def main() -> None:
     MockBridgeHandler.token = uuid.uuid4().hex
@@ -201,17 +211,23 @@ def main() -> None:
         assert MockBridgeHandler.calls[9]["tool"] == "buffer_features"
         assert MockBridgeHandler.calls[9]["arguments"] == {
             "layer": "道路", "distance": 0.005, "unit": "map-units",
-            "output_path": r"C:\analysis\road_buffer.shp",
+            "output_path": r"C:\analysis\road_buffer.shp", "dry_run": False,
         }
         assert MockBridgeHandler.calls[10]["tool"] == "clip_features"
         assert MockBridgeHandler.calls[10]["arguments"] == {
             "layer": "政府点", "clip_layer": "道路缓冲区",
-            "output_path": r"C:\analysis\clipped_points.shp",
+            "output_path": r"C:\analysis\clipped_points.shp", "dry_run": False,
         }
         assert MockBridgeHandler.calls[11]["tool"] == "spatial_join_features"
         assert MockBridgeHandler.calls[11]["arguments"] == {
             "target_layer": "区县面", "join_layer": "裁剪点",
-            "output_path": r"C:\analysis\point_counts.shp",
+            "output_path": r"C:\analysis\point_counts.shp", "dry_run": False,
+        }
+        assert len(MockBridgeHandler.calls) == 13, "非法输入不应到达本地桥"
+        assert MockBridgeHandler.calls[12]["tool"] == "intersect_layers"
+        assert MockBridgeHandler.calls[12]["arguments"] == {
+            "input_layers": ["区县面", "道路缓冲区"], "join_attributes": "ALL",
+            "output_path": r"C:\analysis\相交 预检.shp", "dry_run": True,
         }
         print(json.dumps({
             "integration": "ok",

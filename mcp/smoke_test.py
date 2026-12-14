@@ -30,12 +30,19 @@ async def main() -> None:
                 "compose_map_layout",
                 "select_features", "clear_selection", "buffer_features", "clip_features",
                 "spatial_join_features", "add_feature_layer", "remove_layer", "export_map",
+                "extract_zip", "get_raster_info", "set_raster_classified_colors", "move_layer",
+                "set_layer_transparency", "add_raster_layer", "create_contours", "create_hillshade",
+                "select_by_location", "get_layer_statistics", "set_definition_query",
+                "get_layer_extent_features", "intersect_layers",
             }
             missing = sorted(expected - set(names))
-            if missing:
-                raise AssertionError(f"缺少 MCP 工具: {missing}")
-            if len(names) != 36:
-                raise AssertionError(f"MCP 工具数量应为 36，实际 {len(names)}")
+            extra = sorted(set(names) - expected)
+            if missing or extra or len(names) != len(expected):
+                raise AssertionError(f"MCP 工具缺失 {missing}，多出 {extra}，共 {len(names)} 个")
+            for tool in response.tools:
+                if tool.name in {"buffer_features", "clip_features", "spatial_join_features", "intersect_layers"}:
+                    preview = tool.inputSchema["properties"]["dry_run"]
+                    assert preview["type"] == "boolean" and preview["default"] is False, tool.name
             print(json.dumps({"protocol": "ok", "tool_count": len(names), "tools": names}, ensure_ascii=False))
 
 

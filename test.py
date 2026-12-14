@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import pathlib
 import subprocess
 import sys
@@ -12,6 +13,9 @@ EXE = ROOT / "tests" / "CoreTests" / "bin" / "Release" / "CoreTests.exe"
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--portable", action="store_true", help="仅运行无需 ArcObjects 和插件 DLL 的测试")
+    args = parser.parse_args()
     msbuild = find_msbuild()
     command = [
         str(msbuild),
@@ -20,6 +24,8 @@ def main() -> int:
         "/p:Configuration=Release",
         "/v:minimal",
     ]
+    if args.portable:
+        command.append("/p:PortableTests=true")
     print(f"MSBuild: {msbuild}")
     subprocess.run(command, check=True)
     if not EXE.is_file():
