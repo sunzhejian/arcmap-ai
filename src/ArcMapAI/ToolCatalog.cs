@@ -270,6 +270,14 @@ namespace ArcMapAI
                 { "model_shadows", EnumParameter("是否计算阴影，默认 no-shadows（ArcGIS 默认）", "no-shadows", "shadows") },
                 { "z_factor", Parameter("number", "高程换算系数，默认 1") }
             }, new[] { "layer", "output_path" })));
+            tools.Add(Tool("replicate_terrain", "在新目录内从 DEM 生成独立可编辑的地形 MXD、PNG、20 级配色、山体阴影和两组等高线。可读取匹配的 ArcMap 截图左侧 20 级色块。按截图复刻时默认标线编号，海拔图用 elevation。不会切换或保存当前文档。", ObjectSchema(new Dictionary<string, object>
+            {
+                { "source_path", Parameter("string", "DEM ZIP、GeoTIFF 或 ESRI Grid 的 hdr.adf 完整路径") },
+                { "destination_directory", Parameter("string", "全新输出目录绝对路径，父目录需已存在") },
+                { "profile", EnumParameter("auto 按示例 DEM 识别，valley 为紫绿山谷，province 为浅青省域", "auto", "valley", "province") },
+                { "reference_path", Parameter("string", "可选，含完整匹配图例的 PNG/JPEG 截图文件") },
+                { "label_mode", EnumParameter("id 为线编号，elevation 为高程，none 不标注", "id", "elevation", "none") }
+            }, new[] { "source_path", "destination_directory" })));
             tools.Add(Tool("remove_layer", "从当前 MXD 移除图层，不删除磁盘数据。执行前应得到用户明确同意。", ObjectSchema(new Dictionary<string, object> { { "layer", Parameter("string", "图层名称或 path") } }, new[] { "layer" })));
             tools.Add(Tool("export_map", "将当前活动视图导出为 PNG、JPEG 或 PDF；按目标 DPI 计算真实像素尺寸，PNG/JPEG 会回读校验宽高。为避免覆盖，目标文件必须不存在。", ObjectSchema(new Dictionary<string, object> { { "output_path", Parameter("string", "不存在的目标文件完整路径") }, { "format", EnumParameter("导出格式", "png", "jpeg", "pdf") }, { "dpi", Parameter("integer", "输出分辨率，72-600，默认 300；像素尺寸按屏幕 96 DPI 缩放") } }, new[] { "output_path" })));
             return tools;

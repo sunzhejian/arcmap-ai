@@ -158,6 +158,16 @@ async def _exercise_mcp(server_path: pathlib.Path, environment: dict[str, str]) 
             })
             assert invalid.isError and "至少需要 2" in _blob(invalid), _blob(invalid)
 
+            terrain = await session.call_tool("replicate_terrain", {
+                "source_path": r"C:\data\高程.zip", "destination_directory": r"C:\data\新建地图",
+                "reference_path": r"C:\data\参考.png", "label_mode": "elevation",
+            })
+            assert not terrain.isError and "replicate_terrain" in _blob(terrain), _blob(terrain)
+            invalid_label = await session.call_tool("replicate_terrain", {
+                "source_path": "test.tif", "destination_directory": "test", "label_mode": "unknown",
+            })
+            assert invalid_label.isError and "标注方式" in _blob(invalid_label), _blob(invalid_label)
+
 
 def main() -> None:
     MockBridgeHandler.token = uuid.uuid4().hex
@@ -223,7 +233,13 @@ def main() -> None:
             "target_layer": "区县面", "join_layer": "裁剪点",
             "output_path": r"C:\analysis\point_counts.shp", "dry_run": False,
         }
-        assert len(MockBridgeHandler.calls) == 13, "非法输入不应到达本地桥"
+        assert len(MockBridgeHandler.calls) == 14, "非法输入不应到达本地桥"
+        assert MockBridgeHandler.calls[13] == {
+            "tool": "replicate_terrain", "arguments": {
+                "source_path": r"C:\data\高程.zip", "destination_directory": r"C:\data\新建地图",
+                "reference_path": r"C:\data\参考.png", "profile": "auto", "label_mode": "elevation",
+            }
+        }
         assert MockBridgeHandler.calls[12]["tool"] == "intersect_layers"
         assert MockBridgeHandler.calls[12]["arguments"] == {
             "input_layers": ["区县面", "道路缓冲区"], "join_attributes": "ALL",

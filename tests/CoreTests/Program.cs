@@ -62,6 +62,7 @@ namespace CoreTests
                 TestReferenceClassifyRasterApplyPlan();
                 TestZipToolSupport();
                 TestRasterToolSupport();
+                TestTerrainProfiles();
                 TestLayoutOverlapResolver();
                 TestReferenceSnapshotCache();
                 TestToolPerformanceStats();
@@ -106,7 +107,7 @@ namespace CoreTests
 
         private static void TestQuickCommands()
         {
-            Assert(QuickCommands.All.Length == 18, "快捷指令数量应为 18");
+            Assert(QuickCommands.All.Length == 19, "快捷指令数量应为 19");
             HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
             foreach (QuickCommand command in QuickCommands.All)
             {
@@ -1912,7 +1913,7 @@ namespace CoreTests
         {
             List<Dictionary<string, object>> first = ToolCatalog.CreateOpenAiTools();
             List<Dictionary<string, object>> second = ToolCatalog.CreateOpenAiTools();
-            Assert(first.Count == 49, "工具 schema 数量应为 49");
+            Assert(first.Count == 50, "工具 schema 数量应为 50");
             bool hasStyleInspector = false;
             bool hasStyleApplier = false;
             bool hasStyleReader = false;
@@ -1945,6 +1946,7 @@ namespace CoreTests
             ValidateAnalysisSchema(functions, "clip_features", new[] { "layer", "clip_layer", "output_path" });
             ValidateAnalysisSchema(functions, "spatial_join_features", new[] { "target_layer", "join_layer", "output_path" });
             ValidateAnalysisSchema(functions, "intersect_layers", new[] { "input_layers", "output_path" });
+            ValidateAnalysisSchema(functions, "replicate_terrain", new[] { "source_path", "destination_directory" });
             Dictionary<string, object> intersection = (Dictionary<string, object>)functions["intersect_layers"]["parameters"];
             Dictionary<string, object> arguments = (Dictionary<string, object>)intersection["properties"];
             Dictionary<string, object> layers = (Dictionary<string, object>)arguments["input_layers"];
@@ -2853,6 +2855,80 @@ namespace CoreTests
                 });
             Assert(mismatch.Steps[0].Status == "unsupported",
                 "符号数量与 class_count 不一致必须标 unsupported");
+            Pass();
+        }
+
+        private static void TestTerrainProfiles()
+        {
+            TerrainRecipe valley = TerrainRecipe.Create("auto", "id", 486, 327, 946.371643, 1153.79187);
+            TerrainRecipe province = TerrainRecipe.Create("auto", "elevation", 11540, 10980, -125, 3814);
+            Assert(valley.Profile == "valley" && valley.LabelField == "Id" && valley.CyanInterval == 75 &&
+                valley.SecondaryInterval == 15, "山谷样式应使用两套等高距并支持线编号");
+            Assert(province.Profile == "province" && province.LabelField == "Contour" && province.CyanInterval == 400 &&
+                province.SecondaryInterval == 1000, "省域样式及高程标注字段不正确");
+            Assert(province.Breaks[1] > 92 && province.Breaks[1] < 93 && province.Labels[0] == "-125 - 92",
+                "整数分级的上界应包含在前一级");
+            Assert(valley.Breaks[0] == 946.371643 && valley.Labels[19].EndsWith("1,153.79187"),
+                "分级应覆盖数据的完整统计范围");
+            foreach (TerrainRecipe recipe in new[] { valley, province })
+            {
+                Assert(recipe.ReferenceRange && recipe.Colors.Length == 20 && recipe.Labels.Length == 20 &&
+                    recipe.Breaks.Length == 20, "两套样式都必须是 20 级");
+                for (int i = 1; i < 20; i++)
+                    Assert(recipe.Breaks[i] > recipe.Breaks[i - 1], "断点必须递增");
+            }
+            TerrainRecipe scaled = TerrainRecipe.Create("valley", "none", 800, 500, -10, 190);
+            Assert(!scaled.ReferenceRange && scaled.Breaks[0] == -10 && scaled.Breaks[19] == 180 &&
+                scaled.LabelField == "", "其他 DEM 必须按真实数据范围重算，关闭标注时没有标注字段");
+            ExpectFailure(delegate { TerrainRecipe.Create("auto", "id", 486, 327, 0, 200); },
+                "仅尺寸相同不得套用示例高程");
+            ExpectFailure(delegate { TerrainRecipe.Create("auto", "elevation", 4, 4, 9, 9); }, "拒绝退化范围");
+            ExpectFailure(delegate { TerrainRecipe.Create("valley", "xx", 4, 4, 0, 2); }, "拒绝未知标注模式");
+            Assert(ReplicationWorkflow.ReferenceKind("DEM.zip") == "archive", "压缩包在复刻流程中应有明确类型");
+            using (Bitmap image = new Bitmap(960, 720))
+            {
+                using (Graphics graphics = Graphics.FromImage(image))
+                {
+                    graphics.Clear(Color.White);
+                    for (int i = 0; i < 20; i++)
+                        using (Brush brush = new SolidBrush(ColorTranslator.FromHtml(i == 4 ? "#CB7899" : valley.Colors[i])))
+                            graphics.FillRectangle(brush, 46, 156 + i * 25, 19, 13);
+                }
+                valley.SampleLegend(image);
+                Assert(valley.PaletteSource == "screenshot" && valley.Colors[4] == "#CB7899",
+                    "必须读取参考色块的实际值");
+                ExpectFailure(delegate { province.SampleLegend(image); }, "不同风格的截图应拒绝套用");
+                Assert(TerrainRecipe.Create("valley", "id", 8, 8, 2, 100).Colors[4] == "#CB7490",
+                    "截图取色不能污染下次任务的预设");
+            }
+            string root = Path.Combine(Path.GetTempPath(), "terrain-tests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                string archive = Path.Combine(root, "dem.zip");
+                using (ZipArchive zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+                {
+                    foreach (string file in new[] { "Ex1/dem/hdr.adf", "Ex1/dem/w001001.adf", "Ex1/info/arc.dir",
+                        "Ex1/dem.aux", "Ex1/Result/slope/hdr.adf", "Ex1/Test.mxd", "Ex1/notes.txt" })
+                        zip.CreateEntry(file);
+                }
+                string dest = Path.Combine(root, "result");
+                string chosen = null;
+                Dictionary<string, object> report = ZipToolSupport.Extract(archive, dest, 20, 2048,
+                    files => { chosen = TerrainRecipe.ResolveDem(files); return f => TerrainRecipe.IsComponent(chosen, f); });
+                Assert(chosen == Path.Combine(dest, "Ex1", "dem") && (int)report["extracted_file_count"] == 4,
+                    "ESRI Grid 应包含自身数据及同级辅助文件");
+                Assert(!File.Exists(Path.Combine(dest, "Ex1", "Test.mxd")) && !Directory.Exists(Path.Combine(dest, "Ex1", "Result")),
+                    "不应复制无关 MXD 和分析结果");
+                string tif = Path.Combine(root, "tif1.tif");
+                Assert(TerrainRecipe.ResolveDem(new[] { tif, tif + ".ovr" }) == tif &&
+                    TerrainRecipe.IsComponent(tif, Path.ChangeExtension(tif, ".tfw")) &&
+                    TerrainRecipe.IsComponent(tif, tif + ".vat.dbf") && !TerrainRecipe.IsComponent(tif, tif + ".jpg"),
+                    "省域 TIFF 的定位和配套文件筛选错误");
+                ExpectFailure(delegate { TerrainRecipe.ResolveDem(new[] { tif, Path.Combine(root, "tif2.tif") }); },
+                    "多栅格不得任意选择");
+            }
+            finally { Directory.Delete(root, true); }
             Pass();
         }
 

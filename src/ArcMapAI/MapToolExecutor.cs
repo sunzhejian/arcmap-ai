@@ -131,6 +131,7 @@ namespace ArcMapAI
                 case "add_raster_layer": return AddRasterLayer(document, args);
                 case "create_contours": return CreateContours(document, args);
                 case "create_hillshade": return CreateHillShade(document, args);
+                case "replicate_terrain": return ReplicateTerrain(args);
                 case "remove_layer": return RemoveLayer(document, Required(args, "layer"));
                 case "export_map": return ExportMap(document, args);
                 default: throw new ArgumentException("未知工具: " + tool);
@@ -1355,6 +1356,17 @@ namespace ArcMapAI
             if (!String.IsNullOrEmpty(directory))
                 Directory.CreateDirectory(directory);
 
+            IActiveView view = document.ActiveView;
+            tagRECT frame = view.ExportFrame;
+            ExportDimensions dimensions = ExportGeometry.Calculate(
+                frame.right - frame.left, frame.bottom - frame.top, dpi);
+            return ExportView(view, null, dimensions, outputPath, format);
+        }
+
+        private static Dictionary<string, object> ExportView(IActiveView view, IEnvelope bounds,
+            ExportDimensions dimensions, string outputPath, string format)
+        {
+            int dpi = dimensions.OutputDpi;
             IExport export;
             if (format == "pdf")
                 export = new ExportPDFClass();
@@ -1370,10 +1382,7 @@ namespace ArcMapAI
             IOutputRasterSettings rasterSettings = export as IOutputRasterSettings;
             if (rasterSettings != null)
                 rasterSettings.ResampleRatio = 1;
-            IActiveView view = document.ActiveView;
-            tagRECT frame = view.ExportFrame;
-            ExportDimensions dimensions = ExportGeometry.Calculate(
-                frame.right - frame.left, frame.bottom - frame.top, dpi);
+            tagRECT frame = new tagRECT();
             // ExportFrame is a screen-sized rectangle. The device rectangle must
             // scale with output DPI; using it unchanged only changes image metadata.
             frame.left = 0;
@@ -1388,7 +1397,7 @@ namespace ArcMapAI
             {
                 int hdc = export.StartExporting();
                 exporting = true;
-                view.Output(hdc, dpi, ref frame, null, null);
+                view.Output(hdc, dpi, ref frame, bounds, null);
                 export.FinishExporting();
                 exporting = false;
             }

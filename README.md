@@ -1,6 +1,6 @@
 # ArcMap AI
 
-[v0.17.0 安装包与源码](https://github.com/sunzhejian/arcmap-ai/releases/tag/v0.17.0) · [本版变化与验证范围](docs/releases/v0.17.0.md)
+[v0.18.0 安装包与源码](https://github.com/sunzhejian/arcmap-ai/releases/tag/v0.18.0) · [地形复刻与验证范围](docs/releases/v0.18.0.md)
 
 在 ArcMap 10.8 中直接操作地图的 AI 助手：ArcMap 内嵌对话面板 + 本地 MCP 服务，共用同一套 ArcObjects 地图执行器。模型接口采用 OpenAI Chat Completions 兼容格式，可接入任意兼容服务。
 
@@ -37,7 +37,17 @@
 - **归档**当前会话前需先切换到另一会话或点击“新对话”。确认后记录移到 `sessions\archive`，勾选“已归档”可搜索、导出或恢复。归档记录不会在启动时自动打开。
 - **加载更早的对话**每次显示最多 8 轮，按约 1.6 万字符分段，至少显示一整轮。分页不改变模型上下文。每个会话仍保留最近最多 50 轮、合计约 12 万字符，单条最多约 2.4 万字符。搜索与导出只包括已保存的内容，不含工具原始返回或图片数据。
 
-## 已实现的 49 个工具
+## 从 DEM 复刻地形图
+
+点击面板中的 **地形**，或输入 `/ai 地形复刻`。此入口可直接调用本机 ArcObjects，无需配置在线模型。需要 ArcGIS Desktop 及可用的 Spatial Analyst 或 3D Analyst 工具。
+
+1. 选择包含高程数据的 ZIP、单波段 GeoTIFF 或 ESRI Grid 的 `hdr.adf`。数据应为投影坐标，已有有效高程统计，平面和高程单位一致。
+2. 选择地形样式。自动模式按两套示例 DEM 的行列数和高程范围识别。其他 DEM 需要明确选择紫绿山谷或浅青省域，插件按实际范围重算 20 级等间距断点与等高距。
+3. 截图可以留空。若提供完整的 ArcMap 截图，插件会在左侧查找与样式匹配的 20 级图例并采样颜色。断点、线型和等高距来自预设或数据范围，不会从任意截图反推出高程。
+4. 选择沿线标注。**线编号**使用 `Id`，**真实高程**使用 `Contour`，也可关闭。省域样式只标注青色线。
+5. 点击 **选父目录**，在新目录中生成 `terrain.mxd`、`terrain.png` 和 `terrain.json`。处理期间 ArcMap 可能短时无响应。完成后直接打开新 MXD，移动时请连同整个目录一起复制。如果目录中仍有 `INCOMPLETE.txt`，请检查错误提示并换新目录重试。
+
+## 已实现的 50 个工具
 
 | 工具 | 作用 |
 | --- | --- |
@@ -64,6 +74,7 @@
 | `add_raster_layer` | 添加栅格图层 |
 | `create_contours` | 根据高程栅格生成等高线 |
 | `create_hillshade` | 根据高程栅格生成山体阴影 |
+| `replicate_terrain` | 从 DEM 生成独立地形 MXD、PNG 及参数文件，重新打开核验四个可编辑图层 |
 | `set_vector_symbology` | 矢量填充、描边、线宽、点大小和透明度 |
 | `set_graduated_colors` | 数值字段等间距/分位数分级配色 |
 | `set_unique_value_colors` | 分类字段唯一值配色 |
@@ -272,6 +283,7 @@ cd mcp
 
 - [开发计划与验证方案](docs/DEVELOPMENT_PLAN.md)
 - [变更记录](CHANGELOG.md)
+- [v0.18.0 发布说明](docs/releases/v0.18.0.md)
 - [v0.17.0 发布说明](docs/releases/v0.17.0.md)
 - [v0.16.0 发布说明](docs/releases/v0.16.0.md)
 - [v0.15.0 发布说明](docs/releases/v0.15.0.md)

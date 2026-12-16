@@ -33,7 +33,7 @@ async def main() -> None:
                 "extract_zip", "get_raster_info", "set_raster_classified_colors", "move_layer",
                 "set_layer_transparency", "add_raster_layer", "create_contours", "create_hillshade",
                 "select_by_location", "get_layer_statistics", "set_definition_query",
-                "get_layer_extent_features", "intersect_layers",
+                "get_layer_extent_features", "intersect_layers", "replicate_terrain",
             }
             missing = sorted(expected - set(names))
             extra = sorted(set(names) - expected)

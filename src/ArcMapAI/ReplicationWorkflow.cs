@@ -60,6 +60,8 @@ namespace ArcMapAI
                 case ".sid":
                 case ".img":
                     return "spatial";
+                case ".zip":
+                    return "archive";
                 case ".pdf":
                 case ".docx":
                 case ".doc":
@@ -134,6 +136,7 @@ namespace ArcMapAI
 
             builder.AppendLine();
             builder.AppendLine("严格按以下阶段执行，工具可连续多轮调用，直到完成或遇到真实阻塞：");
+            builder.AppendLine("地形图专项：若参考是 20 级分层设色、山体阴影和两套等高线，用户提供了 DEM ZIP、TIFF 或 Grid 并允许新建输出目录，优先用 replicate_terrain。紫绿山谷用 valley，浅青省域用 province。可用 reference_path 读取完整截图图例。截图上的线编号用 id，真实海拔用 elevation，不能混称。该工具在新目录中生成独立 MXD 和 PNG，核验应读取返回的文件，不要将当前地图误作结果。");
             builder.AppendLine("1. 读取参考：图片用视觉能力，本地照片路径必须再用 inspect_map_image 提取主色、内容颜色和内容边界；.mxd 必须优先调用 inspect_mxd_style 提取高保真样式（renderer、符号颜色与尺寸、标注、透明度、图层顺序、页面与布局元素、结构化复刻清单），必要时用 inspect_mxd 补充数据框元数据（均不切换当前文档）；文本/CSV/JSON/XML 用 read_text_file；空间数据先用 list_directory 核对路径，再在适用时调用 add_feature_layer；目录用 list_directory。不得把路径当作已读取的内容。");
             builder.AppendLine("2. 读取基准：调用 get_map_info、list_layers、get_layer_fields、get_cartography_guidelines，确认当前文档、活动视图、坐标系、图层顺序、字段和可用工具。");
             builder.AppendLine("3. 制定复刻清单：若有 inspect_mxd_style 返回的 checklist，必须以它为基准逐项核对，不得另编一份脱离参考的清单；无 checklist 时才自行逐项列出可复刻的数据/图层、分级或唯一值配色、单色符号、栅格色带、标注、图层显隐、版面要素、视图范围和导出。无法从参考材料确认的内容标记为待确认，不要臆测。参考为 MXD 时，执行前必须调用 compare_mxd_style(reference_path=参考路径) 生成参考与当前文档的逐项差异清单；若用户要求比较两个磁盘文件，传入 candidate_path，不切换当前文档。");
@@ -155,6 +158,7 @@ namespace ArcMapAI
                 case "image": return "参考图片，优先视觉识别；也可从本地路径读取";
                 case "text": return "参考文本/表格，优先 read_text_file";
                 case "spatial": return "候选空间数据，核对路径后再考虑 add_feature_layer";
+                case "archive": return "压缩包，DEM 地形图可直接使用 replicate_terrain，其他数据用 extract_zip 解压到新目录";
                 case "document": return "文档附件；当前无本地解析工具，先告知限制并询问可用文本摘录";
                 default: return "其他附件，先用 list_directory/read_text_file 判断，无法读取则如实说明";
             }

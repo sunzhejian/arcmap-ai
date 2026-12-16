@@ -179,7 +179,7 @@ namespace ArcMapAI
                 "layout_element_count", "document", "active_view", "map_name",
                 "plugin_version", "checklist_count", "reference_cache_hit",
                 "deferred_refresh", "replaced_previous_elements",
-                "output_path", "selected_features" })
+                "output_path", "mxd_path", "selected_features" })
             {
                 object value;
                 if (result.TryGetValue(key, out value) && value != null &&

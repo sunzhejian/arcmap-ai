@@ -101,6 +101,7 @@
     <Compile Include="..\..\src\ArcMapAI\RasterToolSupport.cs">
       <Link>Source\RasterToolSupport.cs</Link>
     </Compile>
+    <Compile Include="..\..\src\ArcMapAI\TerrainRecipe.cs" />
     <Compile Include="..\..\src\ArcMapAI\ToolCatalog.cs">
       <Link>Source\ToolCatalog.cs</Link>
     </Compile>

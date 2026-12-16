@@ -69,7 +69,8 @@ def _request(method: str, route: str, payload: dict[str, Any] | None = None) -> 
         },
     )
     try:
-        with _LOOPBACK_OPENER.open(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+        timeout = 900 if (payload or {}).get("tool") == "replicate_terrain" else REQUEST_TIMEOUT_SECONDS
+        with _LOOPBACK_OPENER.open(request, timeout=timeout) as response:
             data = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
@@ -786,6 +787,25 @@ def create_hillshade(
         "altitude": altitude,
         "model_shadows": model_shadows,
         "z_factor": z_factor,
+    })
+
+
+@mcp.tool()
+def replicate_terrain(
+    source_path: str, destination_directory: str, profile: str = "auto",
+    reference_path: str = "", label_mode: str = "id",
+) -> dict[str, Any]:
+    """从 DEM ZIP、GeoTIFF 或 Grid hdr.adf 生成独立可编辑 MXD、PNG、分级色带、阴影与两组等高线。
+
+    profile 支持 auto（识别两套示例数据）、valley（紫绿山谷）、province（浅青省域）。
+    可传入匹配的带 20 个图例色块的 ArcMap 截图。id 标线编号，elevation 标高程，none 不标注。
+    输出目录必须不存在，当前地图不会被保存或切换。
+    """
+    if profile not in {"auto", "valley", "province"} or label_mode not in {"id", "elevation", "none"}:
+        raise ValueError("不支持的地形样式或标注方式")
+    return _execute("replicate_terrain", {
+        "source_path": source_path, "destination_directory": destination_directory,
+        "profile": profile, "reference_path": reference_path, "label_mode": label_mode,
     })
 
 

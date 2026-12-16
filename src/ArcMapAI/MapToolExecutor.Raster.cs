@@ -298,6 +298,12 @@ namespace ArcMapAI
         {
             string layerId = Required(args, "layer");
             IRasterLayer rasterLayer = RequireRasterLayer(document, layerId);
+            return ApplyRasterClasses(rasterLayer, args, document);
+        }
+
+        private static Dictionary<string, object> ApplyRasterClasses(IRasterLayer rasterLayer,
+            IDictionary<string, object> args, IMxDocument document)
+        {
             int bandIndex = JsonUtil.Int(args, "band_index", 0);
             if (bandIndex != 0)
                 throw new ArgumentException("classify-color-ramp renderer 只使用栅格第一个波段；band_index 必须为 0。");

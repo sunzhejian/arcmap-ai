@@ -36,6 +36,7 @@ namespace ArcMapAI
         private readonly QuickCommandUsage _commandUsage = QuickCommandUsage.Load();
         private readonly Button _sortModeButton = new Button();
         private readonly Button _replicateButton = new Button();
+        private readonly Button _terrainButton = new Button();
         private readonly Panel _imageBar = new Panel();
         private readonly PictureBox _imagePreview = new PictureBox();
         private readonly Label _imageInfo = new Label();
@@ -377,12 +378,13 @@ namespace ArcMapAI
             TableLayoutPanel commandBar = new TableLayoutPanel();
             commandBar.Dock = DockStyle.Fill;
             commandBar.BackColor = Color.White;
-            commandBar.ColumnCount = 4;
+            commandBar.ColumnCount = 5;
             commandBar.RowCount = 1;
             commandBar.Padding = new Padding(8, 3, 8, 3);
             commandBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
             commandBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             commandBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
+            commandBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56));
             commandBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 64));
             Button commandSet = new Button
             {
@@ -414,7 +416,14 @@ namespace ArcMapAI
             _replicateButton.ForeColor = Color.White;
             _replicateButton.Margin = new Padding(5, 0, 0, 0);
             _replicateButton.Click += ReplicateButtonClick;
-            commandBar.Controls.Add(_replicateButton, 3, 0);
+            _terrainButton.Text = "地形";
+            _terrainButton.AccessibleName = "地形复刻";
+            _terrainButton.Dock = DockStyle.Fill;
+            _terrainButton.FlatStyle = FlatStyle.System;
+            _terrainButton.Margin = new Padding(5, 0, 0, 0);
+            _terrainButton.Click += delegate { OpenTerrainForm(); };
+            commandBar.Controls.Add(_terrainButton, 3, 0);
+            commandBar.Controls.Add(_replicateButton, 4, 0);
             UpdateSortModeButton();
             root.Controls.Add(commandBar, 0, 2);
 
@@ -1174,11 +1183,37 @@ namespace ArcMapAI
             }
         }
 
+        private void OpenTerrainForm()
+        {
+            if (_cancellation != null)
+            {
+                _status.Text = "当前任务结束后可打开地形复刻";
+                return;
+            }
+            HideCommandSuggestions();
+            using (TerrainForm form = new TerrainForm())
+            {
+                form.ShowDialog(FindForm());
+                if (form.ResultPath != null)
+                {
+                    AppendMessage("地形复刻", "已生成独立 MXD 和 PNG。" + Environment.NewLine +
+                        form.ResultPath + Environment.NewLine + form.LabelNote, Color.FromArgb(24, 87, 164));
+                    _status.Text = "地形图已核验 · 当前地图保持不变";
+                }
+            }
+        }
+
         private void AcceptCommand(QuickCommand command)
         {
             if (command == null)
                 return;
             _commandUsage.RecordUse(command.Id);
+            if (command.Id == "replicate-terrain")
+            {
+                _input.Clear();
+                OpenTerrainForm();
+                return;
+            }
             _settingInput = true;
             try
             {
@@ -1680,6 +1715,7 @@ namespace ArcMapAI
             _removeImage.Enabled = true;
             _removeFile.Enabled = true;
             _replicateButton.Enabled = !busy;
+            _terrainButton.Enabled = !busy;
             _composerHint.Text = busy ? "Enter 排队 · Ctrl+Enter 插话" : "Enter 发送 · Shift+Enter 换行";
             if (busy) _status.Text = "正在处理…";
         }

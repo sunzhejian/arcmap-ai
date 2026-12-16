@@ -99,6 +99,9 @@
     <Compile Include="FileTools.cs" />
     <Compile Include="ZipToolSupport.cs" />
     <Compile Include="RasterToolSupport.cs" />
+    <Compile Include="TerrainRecipe.cs" />
+    <Compile Include="TerrainForm.cs" />
+    <Compile Include="MapToolExecutor.Terrain.cs" />
     <Compile Include="JsonUtil.cs" />
     <Compile Include="CartographyGuidelines.cs" />
     <Compile Include="ExportGeometry.cs" />

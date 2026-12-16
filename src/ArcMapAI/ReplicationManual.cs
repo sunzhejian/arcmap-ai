@@ -121,6 +121,7 @@ namespace ArcMapAI
                 case "add_feature_layer": return "Add Data — vector or raster file（添加数据：矢量或栅格文件）";
                 case "add_raster_layer": return "Add Data — raster dataset（添加数据：栅格数据集）";
                 case "create_contours": return "Contour（等高线）";
+                case "replicate_terrain": return "Terrain replication（地形复刻）";
                 case "create_hillshade": return "Hillshade（山体阴影）";
                 case "set_raster_classified_colors": return "Classified raster symbology（栅格分级色带）";
                 case "set_raster_symbology": return "Stretched raster symbology（栅格拉伸色带）";
@@ -164,6 +165,14 @@ namespace ArcMapAI
                     Line(lines, "Rename the layer to（把图层重命名为）", Value(args, "layer_name"));
                     break;
 
+                case "replicate_terrain":
+                    Menu(lines, "ArcMap AI → Terrain", "ArcMap AI → 地形");
+                    Line(lines, "DEM", Value(args, "source_path"));
+                    Line(lines, "Reference image（图例截图）", Value(args, "reference_path"));
+                    Line(lines, "Profile（地形样式）", Value(args, "profile"));
+                    Line(lines, "Labels（id 为线编号，elevation 为真实高程）", Value(args, "label_mode"));
+                    Line(lines, "New folder（新目录）", Value(args, "destination_directory"));
+                    break;
                 case "create_contours":
                     Menu(lines, "ArcToolbox → Spatial Analyst Tools → Surface → Contour",
                         "ArcToolbox → Spatial Analyst 工具 → 表面 → 等高线");

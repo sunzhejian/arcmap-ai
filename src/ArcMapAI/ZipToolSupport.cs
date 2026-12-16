@@ -79,7 +79,7 @@ namespace ArcMapAI
         }
 
         public static Dictionary<string, object> Extract(string archivePath, string destinationDirectory,
-            int maxEntries, long maxTotalBytes)
+            int maxEntries, long maxTotalBytes, Func<List<string>, Predicate<string>> selectFiles = null)
         {
             if (maxEntries < 1 || maxEntries > 100000)
                 throw new ArgumentOutOfRangeException("max_entries", "max_entries 必须在 1-100000 之间。");
@@ -125,11 +125,14 @@ namespace ArcMapAI
                     plan.Add(new KeyValuePair<ZipArchiveEntry, string>(entry, target));
                 }
 
+                Predicate<string> include = selectFiles == null ? null :
+                    selectFiles(plan.ConvertAll(item => item.Value));
                 Directory.CreateDirectory(root);
                 foreach (KeyValuePair<ZipArchiveEntry, string> item in plan)
                 {
                     ZipArchiveEntry entry = item.Key;
                     string target = item.Value;
+                    if (include != null && !include(target)) continue;
                     string parent = Path.GetDirectoryName(target);
                     if (!String.IsNullOrEmpty(parent) && !Directory.Exists(parent))
                         Directory.CreateDirectory(parent);
